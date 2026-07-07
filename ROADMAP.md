@@ -216,15 +216,28 @@ Acceptance (met)
 Composition/space/volume coverage maps; energy and per-element force distributions
 with outlier flags; extrapolation grade; redundancy report.
 
-### 🔜 Chunk 3 — Validation (`validation/`)
+### 🚧 Chunk 3 — Validation (`validation/`)  *(parity + quality report done)*
 
-Per-property parity + RMSE/MAE (per element), learning curves, NVE/MD stability,
-EOS/phonons, **IR and Raman spectra reconstruction** from MLIP-driven MD vs
-DFT/experiment.
+- ✅ `validation/` — parity metrics (RMSE/MAE for E [total + per-atom], forces
+  [overall + per-element], stress/dipole/polarizability) against reference
+  labels, with configurable **thresholds → pass/fail**, written as a data-first
+  `validation/quality_report.json` (metrics + checks + per-frame energy parity).
+  One artifact, three consumers: the researcher, a future dashboard, and the AL
+  loop's convergence criterion.
+- ✅ `validate` stage (`[validation]`): model under test defaults to the one
+  `train` produced (`model/manifest.json`); reference frames default to the
+  training holdout `model/valid.xyz` (never trained on), overridable via
+  `test_file`. Slurm executor maps it to `traincraft-mlip.sif`. Failed frames
+  skip-and-record (same philosophy as labeling).
+- 🔜 Learning curves (error vs dataset size), NVE/MD stability, EOS/phonons.
+- 🔜 **IR and Raman spectra reconstruction** from MLIP-driven MD vs
+  DFT/experiment.
 
 Acceptance
-- A fine-tuned model trains on a seed set and produces a quality report covering
-  every property, including reconstructed IR/Raman spectra.
+- ✅ A model is validated per property with recorded pass/fail vs thresholds
+  (covered by `test_validation`, EMT standing in for the MLIP).
+- 🔜 A fine-tuned model trains on a seed set and produces a quality report
+  covering every property, including reconstructed IR/Raman spectra.
 
 ---
 

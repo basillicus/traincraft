@@ -7,12 +7,14 @@ dependency-chained jobs — identical science, swappable engine.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import numpy as np
 
 from ..config import TrainCraftConfig
 from ..datasets import Dataset
+from ..validation import REPORT_NAME
 from .stages import (
     stage_dataset,
     stage_geometry,
@@ -20,6 +22,7 @@ from .stages import (
     stage_sample,
     stage_select,
     stage_train,
+    stage_validate,
     workspace_for,
 )
 
@@ -40,13 +43,14 @@ def run_pipeline(config: TrainCraftConfig, *, force: bool = False) -> dict:
     labeled = stage_label(config, ws, force=force)
     stage_dataset(config, ws, force=force)
     stage_train(config, ws, force=force)
+    stage_validate(config, ws, force=force)
 
     dataset_path = None
     if config.dataset is not None:
         dataset_path = str(Dataset(ws.root / config.dataset.path).path)
     model_dir = str(ws.root / "model") if config.training is not None else None
 
-    return {
+    summary = {
         "workspace": str(ws.root),
         "n_candidates": len(candidates),
         "n_selected": len(selected),
@@ -54,3 +58,8 @@ def run_pipeline(config: TrainCraftConfig, *, force: bool = False) -> dict:
         "dataset": dataset_path,
         "model": model_dir,
     }
+    if config.validation is not None:
+        report_path = ws.root / "validation" / REPORT_NAME
+        summary["quality_report"] = str(report_path)
+        summary["validation_passed"] = json.loads(report_path.read_text())["passed"]
+    return summary

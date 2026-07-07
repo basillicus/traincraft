@@ -52,8 +52,9 @@ _DEFAULT_IMAGE = {
     "label": "traincraft-core.sif",
     "dataset": "traincraft-core.sif",
     "train": "traincraft-mlip.sif",
+    "validate": "traincraft-mlip.sif",  # inference against the trained model
 }
-_DEFAULT_GPUS = {"sample": 1, "train": 1}
+_DEFAULT_GPUS = {"sample": 1, "train": 1, "validate": 1}
 
 _JOB_ID_RE = re.compile(r"Submitted batch job (\d+)")
 

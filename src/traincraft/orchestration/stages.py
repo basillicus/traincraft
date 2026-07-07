@@ -43,12 +43,14 @@ from ..labeling import label_frames
 from ..sampling import run_sampling
 from ..selection import run_funnel
 from ..training import run_training
+from ..validation import REPORT_NAME, load_reference_frames, resolve_calculator, run_validation
 
 logger = logging.getLogger(__name__)
 
 # Stages in pipeline order. dataset is terminal for frames; train consumes the
-# dataset (or labelled frames) and emits a model rather than a frames artifact.
-STAGE_ORDER = ("geometry", "sample", "select", "label", "dataset", "train")
+# dataset (or labelled frames) and emits a model; validate consumes the model +
+# reference frames and emits a quality report.
+STAGE_ORDER = ("geometry", "sample", "select", "label", "dataset", "train", "validate")
 _PRODUCERS = ("geometry", "sample", "select", "label")
 _ARTIFACT = {
     "geometry": ("structures", "initial.extxyz"),
@@ -71,6 +73,7 @@ def enabled_stages(config: TrainCraftConfig) -> list[str]:
         ("label", config.labeling),
         ("dataset", config.dataset),
         ("train", config.training),
+        ("validate", config.validation),
     ):
         if section is not None:
             stages.append(name)
@@ -128,6 +131,7 @@ def _stage_inputs(config, stage: str) -> dict:
         "label": {"labeling": _dump(config.labeling)},
         "dataset": {"dataset": _dump(config.dataset)},
         "train": {"training": _dump(config.training)},
+        "validate": {"validation": _dump(config.validation)},
     }[stage]
 
 
@@ -148,6 +152,13 @@ def _upstream_key(config, ws: Workspace, stage: str) -> str | None:
     """Key of the artifact this stage consumes (None if it has no producer yet)."""
     if stage == "train" and config.dataset is not None:
         return _read_key(Dataset(ws.root / config.dataset.path).path)
+    if stage == "validate":
+        # The report depends on the model under test: the train stage's manifest
+        # when one ran, else the frames artifact the fallback comparison uses.
+        if config.training is not None:
+            return _read_key(ws.root / "model" / "manifest.json")
+        if config.dataset is not None:
+            return _read_key(Dataset(ws.root / config.dataset.path).path)
     path = _latest_upstream_path(ws, stage)
     return _read_key(path) if path is not None else None
 
@@ -278,6 +289,36 @@ def _training_frames(config, ws) -> list:
     return _latest_upstream(ws, "train")
 
 
+def stage_validate(config, ws, force=False):
+    if config.validation is None:
+        return _latest_upstream(ws, "validate")
+    out = ws.root / "validation" / REPORT_NAME
+    key = _stage_key(config, ws, "validate")
+    if not force and _fresh(out, key):
+        logger.info("validate: up to date, skipping (%s)", out)
+        return _validation_frames(config, ws)
+    frames = _validation_frames(config, ws)
+    calc_cfg = resolve_calculator(config.validation, ws.root / "model" / "manifest.json")
+    result = run_validation(frames, calc_cfg, config.validation, out_dir=ws.root / "validation")
+    _write_key(out, key)
+    verdict = {True: "passed", False: "FAILED", None: "no thresholds set"}[result.passed]
+    logger.info(
+        "validated %d frames (%s): %s", result.n_frames, verdict, result.report_path
+    )
+    return frames
+
+
+def _validation_frames(config, ws) -> list:
+    """Reference frames: test_file > training holdout (valid.xyz) > upstream."""
+    v = config.validation
+    if v.test_file:
+        return load_reference_frames(v.test_file)
+    valid_xyz = ws.root / "model" / "valid.xyz"
+    if config.training is not None and valid_xyz.exists():
+        return load_reference_frames(valid_xyz)
+    return _training_frames(config, ws)
+
+
 _DISPATCH = {
     "geometry": stage_geometry,
     "sample": stage_sample,
@@ -285,6 +326,7 @@ _DISPATCH = {
     "label": stage_label,
     "dataset": stage_dataset,
     "train": stage_train,
+    "validate": stage_validate,
 }
 
 

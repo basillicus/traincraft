@@ -34,6 +34,17 @@ def _to_atoms(s: Structure):
     return atoms
 
 
+def _decode(value):
+    """Undo the JSON-string encoding of array properties (see ``_to_atoms``),
+    so stress/dipole/polarizability round-trip as arrays, not strings."""
+    if isinstance(value, str) and value.lstrip().startswith("["):
+        try:
+            return np.asarray(json.loads(value), dtype=float)
+        except (json.JSONDecodeError, ValueError):
+            return value
+    return value
+
+
 def write_frames(path: str | Path, structures: list[Structure], append: bool = False) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -53,7 +64,7 @@ def read_frames(path: str | Path) -> list[Structure]:
             props["forces"] = np.asarray(atoms.arrays["tc_forces"])
         for key in list(atoms.info):
             if key.startswith("tc_") and key not in _META_KEYS:
-                props[key[3:]] = atoms.info[key]
+                props[key[3:]] = _decode(atoms.info[key])
         raw = atoms.info.get("tc_provenance")
         prov = Provenance.from_dict(json.loads(raw)) if raw else Provenance()
         out.append(Structure(atoms=atoms, properties=props, provenance=prov))

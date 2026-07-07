@@ -26,6 +26,7 @@ from .orchestration import run_pipeline
 from .sampling import run_sampling
 from .selection import run_funnel
 from .training import run_training
+from .validation import ValidationResult, run_validation
 
 __version__ = "0.1.0"
 
@@ -35,6 +36,7 @@ __all__ = [
     "Result",
     "Structure",
     "TrainCraftConfig",
+    "ValidationResult",
     "Workspace",
     "available",
     "build_geometry",
@@ -50,5 +52,6 @@ __all__ = [
     "run_pipeline",
     "run_sampling",
     "run_training",
+    "run_validation",
     "write_frames",
 ]

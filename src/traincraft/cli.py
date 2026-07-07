@@ -96,7 +96,7 @@ def validate(config: Path = typer.Argument(..., exists=True, readable=True)) -> 
         name
         for name in (
             "geometry", "calculator", "sampling", "selection",
-            "labeling", "dataset", "training",
+            "labeling", "dataset", "training", "validation",
         )
         if getattr(cfg, name) is not None
     ]

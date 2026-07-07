@@ -583,3 +583,37 @@ scheduler = "ReduceLROnPlateau"
     `EnergyDipolesMACE`/`AtomicDipolesMACE`, `polarizability` →
     `AtomicDielectricMACE`. Override `--model`/`--loss`/keys via `[training.extra]`
     if your MACE version differs.
+
+---
+
+## `[validation]`
+
+Measures a model against reference-labeled frames and writes
+`validation/quality_report.json` — per-property parity metrics (RMSE/MAE,
+per-element force errors), optional pass/fail thresholds, and per-frame energy
+parity data. Presence of this section enables the `validate` stage (after
+`train`). The same report is what a human reads, what a dashboard plots, and
+what the future active-learning loop will use as its convergence criterion.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `calculator` | calculator config \| null | `null` | The model under test. Default: the model the `train` stage produced (from `model/manifest.json`), loaded as a `mace` calculator |
+| `test_file` | path \| null | `null` | Explicit reference set (`tc_*` or training `REF_*` extxyz). Default: the training holdout `model/valid.xyz` (never seen in training), else the latest labeled/dataset artifact — beware that last fallback overlaps the training set |
+| `properties` | list \| null | `null` | Which properties to check (`energy`/`forces`/`stress`/`dipole`/`polarizability`). Default: everything the reference frames carry |
+| `max_frames` | `int \| null` | `null` | Cap the number of frames compared (quick checks) |
+| `thresholds` | `dict` | `{}` | Metric name → maximum allowed value; the report records each check and an overall `passed`. Unknown metric names fail fast |
+
+Metric names for `thresholds`: `energy_rmse`, `energy_mae`,
+`energy_rmse_per_atom`, `energy_mae_per_atom` (eV, eV/atom), `forces_rmse`,
+`forces_mae` (eV/Å), and `<property>_rmse`/`<property>_mae` for
+`stress`/`dipole`/`polarizability` when present.
+
+```toml
+[validation]
+# calculator omitted → validates the model just trained by [training]
+thresholds = { forces_rmse = 0.05, energy_mae_per_atom = 0.005 }
+```
+
+A frame whose energy/forces prediction fails is skipped and recorded (same
+philosophy as `[labeling]`'s `on_error="skip"`); optional properties the model
+cannot produce are dropped per property without voiding the frame.

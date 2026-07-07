@@ -855,6 +855,28 @@ class MaceTrainer(TCModel):
 TrainingConfig = Annotated[MaceTrainer, Field(discriminator="type")]
 
 
+# ------------------------------------------------------------------------ validation
+class ValidationConfig(TCModel):
+    """Measure a model against reference-labeled frames → ``quality_report.json``.
+
+    The model under test defaults to the one the ``train`` stage produced (from
+    ``model/manifest.json``); set ``calculator`` to validate any other model.
+    Reference frames come from, in order: ``test_file`` if set, the training
+    holdout ``model/valid.xyz`` (never seen in training), else the latest
+    labeled/dataset artifact — beware the last one overlaps the training set.
+
+    ``thresholds`` maps metric names (e.g. ``forces_rmse``,
+    ``energy_mae_per_atom``) to maximum allowed values; the report records each
+    check and an overall ``passed``. Unknown metric names fail fast.
+    """
+
+    calculator: CalculatorConfig | None = None  # default: the trained model
+    test_file: FsPath | None = None  # explicit reference set (tc_* or REF_* extxyz)
+    properties: list[_HEAD] | None = None  # default: whatever the references carry
+    max_frames: int | None = None  # cap for quick checks
+    thresholds: dict[str, float] = Field(default_factory=dict)
+
+
 # --------------------------------------------------------------------- orchestration
 class SlurmStage(TCModel):
     """Per-stage Slurm/Apptainer overrides (merged onto built-in defaults)."""
@@ -927,4 +949,5 @@ class TrainCraftConfig(TCModel):
     labeling: LabelingConfig | None = None
     dataset: DatasetConfig | None = None
     training: TrainingConfig | None = None
+    validation: ValidationConfig | None = None
     orchestration: OrchestrationConfig | None = None
