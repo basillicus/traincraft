@@ -103,7 +103,7 @@ Run it:
 
 ```bash
 pixi run example-18
-ls runs/label_after_select/labeled_dft/    # labeled.extxyz  manifest.json  frame_0000/ …
+ls runs/label_after_select/labeled_dft/    # labeled.extxyz  manifest.json  receipts.jsonl  done.extxyz  work/
 ```
 
 The `[labeling]` section is the key addition: it labels the **selected** frames

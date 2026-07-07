@@ -48,14 +48,21 @@ def test_label_frames_sets_properties_and_origin():
         assert "stress" in s.properties  # Cu bulk is periodic
 
 
-def test_label_frames_writes_manifest_and_frame_dirs(tmp_path):
+def test_label_frames_writes_manifest_receipts_and_journal(tmp_path):
     label_frames(_cu_frames(2), EmtCalc(), out_dir=tmp_path)
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["origin"] == "dft_labeled"
     assert manifest["calculator"] == "emt"
     assert manifest["n_frames"] == 2
     assert "energy" in manifest["properties"]
-    assert (tmp_path / "frame_0000").is_dir()
+
+    # Bookkeeping is a fixed set of append-only files — never a dir per frame
+    # (a 10^6-frame run must not create 10^6 directories on Lustre).
+    receipts = [json.loads(x) for x in (tmp_path / "receipts.jsonl").read_text().splitlines()]
+    assert len(receipts) == 2
+    assert all(r["status"] == "ok" for r in receipts)
+    assert len(read_frames(tmp_path / "done.extxyz")) == 2
+    assert not list(tmp_path.glob("frame_*"))
 
 
 class _FlakyEMT(EMT):
@@ -91,11 +98,14 @@ def test_label_frames_skips_and_quarantines_failed_frames(tmp_path, monkeypatch)
     assert manifest["failures"][0]["frame"] == 1
     assert "SCF did not converge" in manifest["failures"][0]["error"]
 
-    failed_dir = tmp_path / "frame_0001"
-    result = json.loads((failed_dir / "result.json").read_text())
-    assert result["status"] == "failed"
-    assert (failed_dir / "input.extxyz").exists()  # quarantined for inspection
-    assert not (failed_dir / "labeled.extxyz").exists()
+    quarantined = read_frames(tmp_path / "failed.extxyz")  # input kept for inspection
+    assert len(quarantined) == 1
+    receipts = [json.loads(x) for x in (tmp_path / "receipts.jsonl").read_text().splitlines()]
+    failed = [r for r in receipts if r["status"] == "failed"]
+    assert len(failed) == 1
+    assert failed[0]["i"] == 1
+    assert "SCF did not converge" in failed[0]["error"]
+    assert len(read_frames(tmp_path / "done.extxyz")) == 2  # only successes journaled
 
 
 def test_label_frames_on_error_raise_propagates(monkeypatch):
@@ -140,22 +150,28 @@ def test_label_frames_rerun_retries_failed_frames(tmp_path, monkeypatch):
     assert manifest["n_failed"] == 0
 
 
-def test_label_frames_stale_fingerprint_recomputes(tmp_path, monkeypatch):
+def test_label_frames_changed_geometry_recomputes(tmp_path, monkeypatch):
     frames = _cu_frames(2)
     label_frames(frames, EmtCalc(), out_dir=tmp_path)
 
-    # A receipt from a different geometry/level of theory must not be reused.
-    result_file = tmp_path / "frame_0000" / "result.json"
-    record = json.loads(result_file.read_text())
-    record["fingerprint"] = "0" * 16
-    result_file.write_text(json.dumps(record))
-
+    # A journaled result keys on geometry + level of theory: change one frame's
+    # geometry and only that frame is recomputed.
+    frames[0].atoms.rattle(0.05, seed=99)
     counting = _patch_calc(monkeypatch, _FlakyEMT())
     labeled = label_frames(frames, EmtCalc(), out_dir=tmp_path)
     assert len(labeled) == 2
     assert counting.n_compute == 1
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["n_reused"] == 1
+
+
+def test_label_frames_reused_frames_carry_no_bookkeeping_keys(tmp_path):
+    frames = _cu_frames(2)
+    label_frames(frames, EmtCalc(), out_dir=tmp_path)
+    labeled = label_frames(frames, EmtCalc(), out_dir=tmp_path)  # all reused
+    for s in labeled:
+        assert "label_fp" not in s.properties
+        assert s.provenance.origin == "dft_labeled"
 
 
 def test_pipeline_labels_selected_frames(tmp_path):

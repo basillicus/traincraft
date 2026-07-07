@@ -501,7 +501,7 @@ cheap `[calculator]` that drives sampling. Presence of this section enables the
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `calculator` | calculator config | required | A `[labeling.calculator]` sub-table; usually `fhi_aims` or `qe` (any calculator works — `emt` stands in for DFT in demos) |
-| `on_error` | `"skip" \| "raise"` | `"skip"` | What one failed frame does to the batch. `"skip"` quarantines the frame's input under its `frame_XXXX/` dir, records the error in `manifest.json`, and continues; `"raise"` aborts on the first failure. If **every** frame fails the stage raises regardless. |
+| `on_error` | `"skip" \| "raise"` | `"skip"` | What one failed frame does to the batch. `"skip"` quarantines the frame's input in `failed.extxyz`, records the error in `receipts.jsonl` + `manifest.json`, and continues; `"raise"` aborts on the first failure. If **every** frame fails the stage raises regardless. |
 
 ```toml
 [labeling]
@@ -514,12 +514,15 @@ species_defaults = "tight"
 properties       = ["polarizability"]   # E/F/stress always; + dipole/polarizability on request
 ```
 
-Each frame runs in its own `frame_XXXX/` work dir and writes a `result.json`
-receipt (status + a fingerprint of the frame geometry and level of theory) plus
-`labeled.extxyz` on success. **Reruns resume**: frames whose receipt matches are
-reused without recomputation, failed frames are retried, and `manifest.json`
-reports `n_attempted` / `n_frames` / `n_failed` / `n_reused` with per-frame
-error messages.
+Bookkeeping is a fixed set of append-only files (Lustre-safe at 10⁵–10⁶
+frames — no directory per frame): `receipts.jsonl` gets one line per attempt
+(fingerprint of geometry + level of theory, status, wall time, error) and
+`done.extxyz` journals each labeled frame as it completes. **Reruns resume**:
+journaled frames whose fingerprint still matches are reused without
+recomputation, failed frames are retried, and `manifest.json` reports
+`n_attempted` / `n_frames` / `n_failed` / `n_reused` with per-frame error
+messages. File-IO DFT codes run in one reusable `work/` scratch dir, snapshotted
+to `failed/frame_N/` when a frame fails.
 
 See [Calculators & DFT Labeling](../concepts/calculators.md) for the DFT
 calculator fields and the environment-injected run command.

@@ -9,16 +9,26 @@ ML-generated points.
 At scale, partial success is the *normal* outcome: SCF non-convergence, walltime
 kills and bad initial guesses are routine. So failures are isolated per frame —
 ``on_error="skip"`` (the default) quarantines the failed frame's input, records
-the error in the manifest, and keeps going; ``"raise"`` aborts on first failure.
-If every frame fails, the stage raises regardless (an empty artifact would only
-hide a broken setup).
+the error, and keeps going; ``"raise"`` aborts on first failure. If every frame
+fails, the stage raises regardless (an empty artifact would only hide a broken
+setup).
 
-Each frame is computed in its own sub-directory (``frame_0000/`` …) so file-IO
-calculators (FHI-aims, QE) don't clobber one another, and each writes a
-``result.json`` receipt plus its ``labeled.extxyz`` on success. A rerun reuses
-completed frames whose receipt matches the current frame + level of theory, and
-retries failed ones — so a crashed or partially failed labeling run resumes
-instead of recomputing everything.
+Bookkeeping is sized for Lustre-scale runs (10^5–10^6 frames): a fixed set of
+**append-only files** instead of a directory per frame, so the file count stays
+O(1) in the number of frames (plus one debug snapshot per *failure*):
+
+    receipts.jsonl   one line per attempt (fingerprint, status, wall time, error)
+                     — doubles as a live progress feed for ``traincraft status``
+    done.extxyz      labeled frames journaled as they complete (the resume cache)
+    failed.extxyz    quarantined inputs of failed frames
+    work/            single reusable scratch dir for file-IO calculators
+                     (FHI-aims, QE), wiped between frames
+    failed/frame_N/  snapshot of ``work/`` taken only when a frame fails
+
+A rerun reuses journaled frames whose fingerprint (geometry + level of theory)
+still matches and retries the rest — a crashed or partially failed labeling run
+resumes instead of recomputing everything. ``done.extxyz`` is a pure cache:
+deleting it is always safe and only costs recomputation.
 """
 
 from __future__ import annotations
@@ -26,7 +36,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +48,11 @@ from .core import Structure
 from .datasets.io import read_frames, write_frames
 
 logger = logging.getLogger(__name__)
+
+RECEIPTS_NAME = "receipts.jsonl"
+JOURNAL_NAME = "done.extxyz"
+QUARANTINE_NAME = "failed.extxyz"
+_FP_KEY = "label_fp"  # fingerprint carried inside journal/quarantine frames
 
 
 def _level_of_theory(calc_cfg) -> dict:
@@ -53,24 +70,44 @@ def _fingerprint(s: Structure, level: dict, extra_props: list[str]) -> str:
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
-def _write_result(frame_dir: Path, record: dict) -> None:
-    (frame_dir / "result.json").write_text(json.dumps(record, indent=2))
+def _append_receipt(out_dir: Path, record: dict) -> None:
+    record = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), **record}
+    with (out_dir / RECEIPTS_NAME).open("a") as fh:
+        fh.write(json.dumps(record) + "\n")
 
 
-def _reuse(frame_dir: Path, fingerprint: str) -> Structure | None:
-    """The frame's previous result, if it succeeded under the same fingerprint."""
-    result_file = frame_dir / "result.json"
-    labeled_file = frame_dir / "labeled.extxyz"
-    if not (result_file.exists() and labeled_file.exists()):
-        return None
+def _journal_cache(out_dir: Path) -> dict[str, Structure]:
+    """Previously labeled frames by fingerprint (empty if no/unreadable journal)."""
+    journal = out_dir / JOURNAL_NAME
+    if not journal.exists():
+        return {}
     try:
-        record = json.loads(result_file.read_text())
-    except json.JSONDecodeError:
-        return None
-    if record.get("status") != "ok" or record.get("fingerprint") != fingerprint:
-        return None
-    frames = read_frames(labeled_file)
-    return frames[0] if frames else None
+        frames = read_frames(journal)
+    except Exception:  # truncated by a crash mid-write: recompute, don't die
+        logger.warning("unreadable labeling journal %s; recomputing all frames", journal)
+        return {}
+    cache: dict[str, Structure] = {}
+    for s in frames:
+        fp = s.properties.pop(_FP_KEY, None)
+        if fp:
+            cache[str(fp)] = s
+    return cache
+
+
+def _clear_dir(path: Path) -> None:
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
+def _quarantine(out_dir: Path, work_dir: Path | None, i: int, s: Structure, fp: str) -> None:
+    q = s.copy()
+    q.properties = {**q.properties, _FP_KEY: fp}
+    write_frames(out_dir / QUARANTINE_NAME, [q], append=True)
+    if work_dir is not None and any(work_dir.iterdir()):
+        shutil.copytree(work_dir, out_dir / "failed" / f"frame_{i:05d}", dirs_exist_ok=True)
 
 
 def _compute(atoms, calc, calc_cfg, extra_props: list[str]) -> dict:
@@ -98,10 +135,11 @@ def label_frames(
 ) -> list[Structure]:
     """Label ``frames`` with ``calc_cfg``; return new ``dft_labeled`` Structures.
 
-    ``out_dir`` (a directory) enables per-frame work dirs, per-frame resume, and
-    a ``manifest.json`` recording the level of theory, the property set, and any
-    failures. ``on_error="skip"`` drops failed frames (quarantining their input
-    for inspection); ``"raise"`` propagates the first failure.
+    ``out_dir`` (a directory) enables the append-only bookkeeping described in
+    the module docstring: per-frame receipts, the resume journal, quarantine of
+    failed inputs, and a ``manifest.json`` recording the level of theory, the
+    property set, and any failures. ``on_error="skip"`` drops failed frames;
+    ``"raise"`` propagates the first failure.
     """
     if on_error not in ("skip", "raise"):
         raise ValueError(f"on_error must be 'skip' or 'raise', not {on_error!r}")
@@ -110,40 +148,46 @@ def label_frames(
     level = _level_of_theory(calc_cfg)
     out_dir = Path(out_dir) if out_dir is not None else None
 
+    cache: dict[str, Structure] = {}
+    work_dir: Path | None = None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cache = _journal_cache(out_dir)
+        work_dir = out_dir / "work"
+        work_dir.mkdir(exist_ok=True)
+        if hasattr(calc, "directory"):
+            calc.directory = str(work_dir)
+
     labeled: list[Structure] = []
     failures: list[dict] = []
     n_reused = 0
     t0 = time.perf_counter()
     for i, s in enumerate(frames):
         fingerprint = _fingerprint(s, level, extra_props)
-        frame_dir = None
-        if out_dir is not None:
-            frame_dir = out_dir / f"frame_{i:04d}"
-            previous = _reuse(frame_dir, fingerprint)
-            if previous is not None:
-                labeled.append(previous)
-                n_reused += 1
-                logger.info("labeled %d/%d (reused previous result)", i + 1, len(frames))
-                continue
-            frame_dir.mkdir(parents=True, exist_ok=True)
-            if hasattr(calc, "directory"):
-                calc.directory = str(frame_dir)
+        previous = cache.get(fingerprint)
+        if previous is not None:
+            labeled.append(previous.copy())
+            n_reused += 1
+            logger.info("labeled %d/%d (reused journaled result)", i + 1, len(frames))
+            continue
 
+        if work_dir is not None:
+            _clear_dir(work_dir)
         atoms = s.to_ase(with_properties=False)
         t_frame = time.perf_counter()
         try:
             props = _compute(atoms, calc, calc_cfg, extra_props)
         except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if out_dir is not None:
+                _quarantine(out_dir, work_dir, i, s, fingerprint)
+                _append_receipt(
+                    out_dir, {"i": i, "fp": fingerprint, "status": "failed", "error": error}
+                )
             if on_error == "raise":
                 raise
-            error = f"{type(exc).__name__}: {exc}"
             failures.append({"frame": i, "error": error})
             logger.warning("frame %d/%d failed, skipping: %s", i + 1, len(frames), error)
-            if frame_dir is not None:
-                write_frames(frame_dir / "input.extxyz", [s])
-                _write_result(
-                    frame_dir, {"status": "failed", "fingerprint": fingerprint, "error": error}
-                )
             continue
 
         new = s.copy()
@@ -152,13 +196,16 @@ def label_frames(
         new.provenance.calculator = calc_cfg.type
         new.provenance.level_of_theory = level
         labeled.append(new)
-        if frame_dir is not None:
-            write_frames(frame_dir / "labeled.extxyz", [new])
-            _write_result(
-                frame_dir,
+        if out_dir is not None:
+            journaled = new.copy()
+            journaled.properties = {**props, _FP_KEY: fingerprint}
+            write_frames(out_dir / JOURNAL_NAME, [journaled], append=True)
+            _append_receipt(
+                out_dir,
                 {
+                    "i": i,
+                    "fp": fingerprint,
                     "status": "ok",
-                    "fingerprint": fingerprint,
                     "wall_seconds": round(time.perf_counter() - t_frame, 2),
                 },
             )
@@ -183,8 +230,12 @@ def label_frames(
             "on_error": on_error,
             "wall_seconds": round(time.perf_counter() - t0, 2),
             "origin": "dft_labeled",
+            "files": {
+                "receipts": RECEIPTS_NAME,
+                "journal": JOURNAL_NAME,
+                "quarantine": QUARANTINE_NAME,
+            },
         }
-        out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
     return labeled
