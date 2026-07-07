@@ -78,15 +78,16 @@ calc = tc.make_calculator(MaceCalc(
 
 ```
 Iteration 1
-  traincraft run seed_run.toml         ← generate → select → label → dataset → TRAIN
-  → runs/seed_run/model/model_v1.model
+  traincraft run seed_run.toml         ← generate → select → label → dataset → TRAIN → validate
+  → runs/seed_run/model/model_v1.model + validation/quality_report.json
 
 Iteration 2
   set [calculator].model_path = .../model_v1.model   ← explore with your model
-  traincraft run iter2.toml            ← MACE-driven explore → select → label → TRAIN
+  traincraft run iter2.toml            ← MACE-driven explore → select → label → TRAIN → validate
   → model_v2.model
 
-…repeat until validation error converges
+…repeat until the quality report converges (add a [validation] section with
+thresholds; the report records pass/fail per metric)
 ```
 
 Phase 4 automates this loop (committee uncertainty selection + convergence

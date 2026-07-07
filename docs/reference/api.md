@@ -19,6 +19,9 @@ structure  = tc.build_geometry(cfg.geometry)
 calc       = tc.make_calculator(cfg.calculator)
 frames     = tc.run_sampling(structure, calc, job, cfg.sampling)
 selected   = tc.run_funnel(frames, cfg.selection)
+labeled    = tc.label_frames(selected, cfg.labeling.calculator, out_dir=out)
+result     = tc.run_training(labeled, cfg.training, job)
+quality    = tc.run_validation(labeled, calc_cfg, cfg.validation, out_dir=out)
 summary    = tc.run_pipeline(cfg)      # the whole pipeline
 
 # Dataset IO
@@ -126,3 +129,15 @@ frames = tc.read_frames("dataset.extxyz")
 ::: traincraft.datasets.io.write_frames
 
 ::: traincraft.datasets.io.read_frames
+
+---
+
+## Validation
+
+::: traincraft.validation.validate.run_validation
+
+::: traincraft.validation.validate.ValidationResult
+
+::: traincraft.validation.validate.load_reference_frames
+
+::: traincraft.validation.validate.resolve_calculator

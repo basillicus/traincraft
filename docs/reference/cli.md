@@ -28,7 +28,7 @@ traincraft run CONFIG [--force]
 1. Loads and validates `CONFIG` via pydantic.
 2. Creates the workspace directory (`runs/<name>/`).
 3. Runs each active stage in order: geometry → sampling → selection → labeling →
-   dataset → training (only the sections you declared run).
+   dataset → training → validation (only the sections you declared run).
 4. Prints a summary to stdout.
 
 !!! note "Slurm routing"
@@ -82,7 +82,7 @@ traincraft stage NAME CONFIG [--force]
 
 | Argument | Description |
 |---|---|
-| `NAME` | One of: `geometry`, `sample`, `select`, `label`, `dataset`, `train` |
+| `NAME` | One of: `geometry`, `sample`, `select`, `label`, `dataset`, `train`, `validate` |
 | `CONFIG` | Path to a `.toml` file |
 | `--force` | Recompute even if the stage's artifact already exists |
 
@@ -97,6 +97,9 @@ stage 'train': 42 frames
 ```
 
 The `train` stage writes `runs/<name>/model/<name>.model` and a `manifest.json`.
+The `validate` stage writes `runs/<name>/validation/quality_report.json` —
+parity metrics + threshold checks for the trained model (see
+[`[validation]`](config.md#validation)).
 See [Tutorial 10 · Training](../tutorials/10-training.md).
 
 ---
@@ -114,8 +117,9 @@ traincraft submit CONFIG [--dry-run]
 |---|---|
 | `--dry-run` | Write the sbatch scripts but don't submit |
 
-The GPU stages (`sample`, `train`) run in `traincraft-mlip.sif` with `--nv`; the
-DFT `label` stage injects the engine command. See [Run on HPC](../how-to/hpc.md).
+The GPU stages (`sample`, `train`, `validate`) run in `traincraft-mlip.sif` with
+`--nv`; the DFT `label` stage injects the engine command. See
+[Run on HPC](../how-to/hpc.md).
 
 ---
 

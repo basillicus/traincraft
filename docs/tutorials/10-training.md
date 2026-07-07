@@ -88,10 +88,12 @@ node (more on that at the end).
 
 ## Where training sits
 
-Training is the final stage of the spine — it consumes the dataset:
+Training consumes the dataset; an optional `validate` stage then scores the
+result (add a `[validation]` section — see the
+[config reference](../reference/config.md#validation)):
 
 ```
-geometry → sample → select → label → dataset → TRAIN
+geometry → sample → select → label → dataset → TRAIN → validate
 ```
 
 Add `[training]` and `traincraft run` will execute it after the dataset is

@@ -1,0 +1,52 @@
+[run]
+name = "validate_model"
+seed = 9
+outdir = "runs"
+# Full spine + VALIDATION: build → sample → select → label → validate.
+# The validate stage measures a model against the reference labels and writes
+# validation/quality_report.json (RMSE/MAE per property, per-element forces,
+# threshold checks, overall pass/fail).
+#
+# Here EMT plays both roles — it labels the references AND is the "model under
+# test" — so the errors are ~zero and the thresholds pass; the point is the
+# mechanics with zero extra deps. On a real run you omit [validation.calculator]
+# entirely: it then defaults to the model the [training] stage just produced
+# (from model/manifest.json) and validates on the training holdout valid.xyz.
+# Run with:  pixi run example-26
+
+[geometry]
+
+[geometry.builder]
+type = "crystal"
+name = "Cu"
+crystalstructure = "fcc"
+a = 3.61
+cubic = true
+supercell = [2, 2, 2]
+
+[calculator]
+type = "emt"
+
+[sampling]
+type = "md"
+temperature = 600.0
+steps = 200
+interval = 20
+timestep = 2.0
+
+[selection]
+steps = ["physicality", "dedup", "diversity"]
+budget = 5
+min_distance = 0.7
+
+[labeling.calculator]
+type = "emt"            # real runs: type = "fhi_aims" or "qe"
+
+[validation]
+# real runs: omit this calculator to test the freshly trained MACE model
+[validation.calculator]
+type = "emt"
+
+[validation.thresholds]
+forces_rmse         = 0.05    # eV/Å
+energy_mae_per_atom = 0.005   # eV/atom

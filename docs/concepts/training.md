@@ -24,7 +24,7 @@ same pattern as calculators and samplers.
 ## Where training sits in the pipeline
 
 ```
-geometry → sample → select → label → dataset → TRAIN
+geometry → sample → select → label → dataset → TRAIN → validate
 ```
 
 `train` consumes the dataset artifact (or, if no `[dataset]` section, the
@@ -32,6 +32,12 @@ labelled frames) and writes a model tree under `runs/<name>/model/`:
 `train.xyz`, `valid.xyz`, `model/<name>.model`, `checkpoints/`, `results/`,
 `logs/`, and a `manifest.json` recording the foundation model, heads, E0s, the
 exact rendered command, and the split sizes.
+
+The optional `validate` stage then measures the freshly trained model against
+the holdout `valid.xyz` and writes `validation/quality_report.json` — parity
+metrics with optional pass/fail thresholds (see
+[`[validation]`](../reference/config.md#validation)). Don't call a model good
+without it.
 
 On HPC the stage runs as a **GPU step** (`--nv`, `traincraft-mlip.sif`); the
 command is injected from `$TRAINCRAFT_MACE_TRAIN_COMMAND` so the science stays

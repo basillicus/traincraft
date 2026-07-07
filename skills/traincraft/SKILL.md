@@ -3,7 +3,8 @@ name: traincraft
 description: >-
   Act as a TrainCraft expert — translate plain-language requests into validated
   TOML configs and run the MLIP-dataset pipeline (geometry → sample → select →
-  label → dataset → train), using the correct pixi environment every time.
+  label → dataset → train → validate), using the correct pixi environment every
+  time.
 ---
 
 # TrainCraft Expert Skill
@@ -90,6 +91,15 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   displacements).
 - **Selection** (`[selection] steps = ...`): default funnel
   `["physicality", "dedup", "diversity"]` with a `budget`.
+- **Labeling** (`[labeling]`): a `[labeling.calculator]` (usually DFT) labels the
+  *selected* frames. Failed frames are skipped + quarantined by default
+  (`on_error = "skip"`); reruns resume — completed frames are reused, failed ones
+  retried. Check `labeled_dft/manifest.json` (`n_failed`, `failures`) after a run.
+- **Validation** (`[validation]`): measures a model against reference labels →
+  `validation/quality_report.json` (RMSE/MAE per property, per-element forces,
+  optional `thresholds` → `passed`). Defaults to the model `[training]` just
+  produced and its holdout `valid.xyz`. **Read `quality_report.json` and report
+  the metrics + pass/fail to the user** — never claim a model is good without it.
 
 ## ⚠️ Gotchas (learned the hard way)
 
@@ -115,9 +125,14 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
 - `structures/initial.extxyz` — the built geometry.
 - `candidates/candidates.extxyz` (+ `md.traj` / `mc.traj`) — sampler output.
 - `selected/selected.extxyz` — what survived the selection funnel.
-- `labeled_dft/labeled.extxyz` (+ `manifest.json`) — DFT-labeled frames.
+- `labeled_dft/labeled.extxyz` (+ `manifest.json`) — DFT-labeled frames. The
+  manifest records `n_attempted`/`n_failed`/`n_reused` and per-frame errors;
+  failed frames leave their input quarantined in `frame_XXXX/input.extxyz`.
 - `dataset.extxyz` — the assembled dataset at the run root.
-- `model/<name>.model` (+ `manifest.json`) — a trained/fine-tuned MACE model.
+- `model/<name>.model` (+ `manifest.json`, `valid.xyz` holdout) — a
+  trained/fine-tuned MACE model.
+- `validation/quality_report.json` — parity metrics, threshold checks, and the
+  overall `passed` verdict for the validated model.
 
 ## 🖼 Visualising (headless-VM friendly)
 
@@ -141,4 +156,6 @@ traincraft plugins                          # list builders/calculators/samplers
 traincraft new <path>                       # write a starter config
 traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
+pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
+                                            # (geometry|sample|select|label|dataset|train|validate)
 ```
