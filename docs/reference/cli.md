@@ -6,6 +6,12 @@ The `traincraft` CLI is installed as a console script when you install the packa
 traincraft --help
 ```
 
+`--help` groups the commands by workflow — **author & check configs** (`new`,
+`validate`, `plugins`) → **run the pipeline** (`run`, `stage`, `submit`) →
+**inspect runs** (`runs`, `status`) → **agents & services** (`serve`, `mcp`) —
+and every command's own `--help` carries a usage example. The inspect commands
+take `--json` for scripting.
+
 ---
 
 ## `traincraft run`
@@ -128,7 +134,7 @@ The GPU stages (`sample`, `train`, `validate`) run in `traincraft-mlip.sif` with
 List every run under an output directory with its current status.
 
 ```bash
-traincraft runs [OUTDIR]        # default: runs/
+traincraft runs [OUTDIR] [--json]        # default: runs/
 ```
 
 ```
@@ -152,7 +158,7 @@ is why the whole scheme is safe on Lustre/NFS.
 Per-stage status of a single run, read from its `events.jsonl`.
 
 ```bash
-traincraft status RUN_DIR       # e.g. traincraft status runs/cnt_water_600K
+traincraft status RUN_DIR [--json]       # e.g. traincraft status runs/cnt_water_600K
 ```
 
 ```

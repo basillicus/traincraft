@@ -165,9 +165,11 @@ traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
 pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
                                             # (geometry|sample|select|label|dataset|train|validate)
-traincraft runs [outdir]                    # list all runs + status (default outdir: runs/)
-traincraft status <run-dir>                 # per-stage status of one run (live label progress)
+traincraft runs [outdir] [--json]           # list all runs + status (default outdir: runs/)
+traincraft status <run-dir> [--json]        # per-stage status of one run (live label progress)
 ```
+
+Prefer `--json` on the inspect commands when you need to parse the output.
 
 If the `traincraft` MCP server is registered, prefer its tools (`run_status`,
 `quality_report`, `validate_config`, `submit_run`) over parsing CLI output —
