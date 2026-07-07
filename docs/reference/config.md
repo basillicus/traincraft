@@ -501,14 +501,25 @@ cheap `[calculator]` that drives sampling. Presence of this section enables the
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `calculator` | calculator config | required | A `[labeling.calculator]` sub-table; usually `fhi_aims` or `qe` (any calculator works — `emt` stands in for DFT in demos) |
+| `on_error` | `"skip" \| "raise"` | `"skip"` | What one failed frame does to the batch. `"skip"` quarantines the frame's input under its `frame_XXXX/` dir, records the error in `manifest.json`, and continues; `"raise"` aborts on the first failure. If **every** frame fails the stage raises regardless. |
 
 ```toml
+[labeling]
+on_error = "skip"        # partial success is the normal outcome at scale
+
 [labeling.calculator]
 type             = "fhi_aims"
 xc               = "pbe"
 species_defaults = "tight"
 properties       = ["polarizability"]   # E/F/stress always; + dipole/polarizability on request
 ```
+
+Each frame runs in its own `frame_XXXX/` work dir and writes a `result.json`
+receipt (status + a fingerprint of the frame geometry and level of theory) plus
+`labeled.extxyz` on success. **Reruns resume**: frames whose receipt matches are
+reused without recomputation, failed frames are retried, and `manifest.json`
+reports `n_attempted` / `n_frames` / `n_failed` / `n_reused` with per-frame
+error messages.
 
 See [Calculators & DFT Labeling](../concepts/calculators.md) for the DFT
 calculator fields and the environment-injected run command.

@@ -736,9 +736,15 @@ class LabelingConfig(TCModel):
     Use a DFT calculator (`fhi_aims`/`qe`) here to label the funnel's output with
     energy/forces/stress (+ dipole/polarizability); the cheap `[calculator]` used
     for sampling is configured separately.
+
+    ``on_error`` decides what one failed frame does to the batch: ``"skip"``
+    (default) quarantines it, records the error in the manifest and continues —
+    at scale partial success is the normal outcome — while ``"raise"`` aborts on
+    the first failure. If *every* frame fails the stage raises regardless.
     """
 
     calculator: CalculatorConfig
+    on_error: Literal["skip", "raise"] = "skip"
 
 
 # --------------------------------------------------------------------------- dataset

@@ -223,7 +223,12 @@ def stage_label(config, ws, force=False):
         return read_frames(out)
     job = ws.job("labeled_dft")
     frames = _latest_upstream(ws, "label")
-    labeled = label_frames(frames, config.labeling.calculator, out_dir=job.dir)
+    labeled = label_frames(
+        frames,
+        config.labeling.calculator,
+        out_dir=job.dir,
+        on_error=config.labeling.on_error,
+    )
     write_frames(out, labeled)
     _write_key(out, key)
     return labeled

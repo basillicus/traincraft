@@ -117,13 +117,24 @@ This produces, under the run workspace:
 ```
 labeled_dft/
   labeled.extxyz        # frames with E/F/stress(+dipole/pol) and origin=dft_labeled
-  manifest.json         # level of theory, property set, frame count, wall time
+  manifest.json         # level of theory, property set, counts (attempted/failed/reused), failures
   frame_0000/ …         # per-frame work dirs (so file-IO calcs don't collide)
+    result.json         #   per-frame receipt: status + fingerprint (+ error on failure)
+    labeled.extxyz      #   the frame's own result (reused on rerun)
 ```
 
 Each labeled frame is tagged `origin="dft_labeled"` with its `level_of_theory`,
 so the expensive data stays cleanly separable from the cheap, ML-generated points
 (see [Provenance](provenance.md)). The dataset is built from these labeled frames.
+
+**Failures don't kill the batch.** SCF non-convergence and walltime kills are
+routine at scale, so by default (`on_error = "skip"` in `[labeling]`) a failed
+frame is quarantined — its input written to `frame_XXXX/input.extxyz`, the error
+recorded in `manifest.json` — and labeling continues; set `on_error = "raise"`
+to abort on the first failure instead. If every frame fails, the stage raises
+regardless. **Reruns resume**: each frame's `result.json` receipt fingerprints
+its geometry + level of theory, so completed frames are reused and only failed
+(or changed) frames are recomputed.
 
 > Tip: to *try the mechanics* with zero deps, set `[labeling.calculator] type =
 > "emt"` — EMT stands in for DFT and produces E/F/stress. `examples/18` does this.

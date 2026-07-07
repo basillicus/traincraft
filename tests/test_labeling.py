@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+from ase.calculators.calculator import all_changes
+from ase.calculators.emt import EMT
+
 from traincraft import label_frames, read_frames, run_pipeline
 from traincraft.config.models import (
     CrystalBuilder,
@@ -52,6 +56,106 @@ def test_label_frames_writes_manifest_and_frame_dirs(tmp_path):
     assert manifest["n_frames"] == 2
     assert "energy" in manifest["properties"]
     assert (tmp_path / "frame_0000").is_dir()
+
+
+class _FlakyEMT(EMT):
+    """EMT that raises on chosen compute attempts — a stand-in for SCF failures."""
+
+    def __init__(self, fail_on=(), **kwargs):
+        super().__init__(**kwargs)
+        self.n_compute = 0
+        self._fail_on = set(fail_on)
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        attempt = self.n_compute
+        self.n_compute += 1
+        if attempt in self._fail_on:
+            raise RuntimeError("SCF did not converge (simulated)")
+        super().calculate(atoms, properties, system_changes)
+
+
+def _patch_calc(monkeypatch, calc):
+    monkeypatch.setattr("traincraft.labeling.make_calculator", lambda cfg: calc)
+    return calc
+
+
+def test_label_frames_skips_and_quarantines_failed_frames(tmp_path, monkeypatch):
+    _patch_calc(monkeypatch, _FlakyEMT(fail_on={1}))
+    labeled = label_frames(_cu_frames(3), EmtCalc(), out_dir=tmp_path)
+    assert len(labeled) == 2
+
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["n_attempted"] == 3
+    assert manifest["n_frames"] == 2
+    assert manifest["n_failed"] == 1
+    assert manifest["failures"][0]["frame"] == 1
+    assert "SCF did not converge" in manifest["failures"][0]["error"]
+
+    failed_dir = tmp_path / "frame_0001"
+    result = json.loads((failed_dir / "result.json").read_text())
+    assert result["status"] == "failed"
+    assert (failed_dir / "input.extxyz").exists()  # quarantined for inspection
+    assert not (failed_dir / "labeled.extxyz").exists()
+
+
+def test_label_frames_on_error_raise_propagates(monkeypatch):
+    _patch_calc(monkeypatch, _FlakyEMT(fail_on={1}))
+    with pytest.raises(RuntimeError, match="SCF did not converge"):
+        label_frames(_cu_frames(3), EmtCalc(), on_error="raise")
+
+
+def test_label_frames_all_failed_raises_even_with_skip(monkeypatch):
+    _patch_calc(monkeypatch, _FlakyEMT(fail_on={0, 1, 2}))
+    with pytest.raises(RuntimeError, match="all 3 frames"):
+        label_frames(_cu_frames(3), EmtCalc(), on_error="skip")
+
+
+def test_label_frames_rerun_reuses_completed_frames(tmp_path, monkeypatch):
+    frames = _cu_frames(2)
+    label_frames(frames, EmtCalc(), out_dir=tmp_path)
+
+    # Rerun with a calculator that would fail everything: reuse means no compute.
+    flaky = _patch_calc(monkeypatch, _FlakyEMT(fail_on={0, 1, 2, 3}))
+    labeled = label_frames(frames, EmtCalc(), out_dir=tmp_path)
+    assert flaky.n_compute == 0
+    assert len(labeled) == 2
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["n_reused"] == 2
+    assert all("energy" in s.properties for s in labeled)
+    assert all(s.provenance.origin == "dft_labeled" for s in labeled)
+
+
+def test_label_frames_rerun_retries_failed_frames(tmp_path, monkeypatch):
+    frames = _cu_frames(3)
+    _patch_calc(monkeypatch, _FlakyEMT(fail_on={1}))
+    assert len(label_frames(frames, EmtCalc(), out_dir=tmp_path)) == 2
+
+    good = _FlakyEMT()  # counts computes, never fails
+    _patch_calc(monkeypatch, good)
+    labeled = label_frames(frames, EmtCalc(), out_dir=tmp_path)
+    assert len(labeled) == 3
+    assert good.n_compute == 1  # only the previously failed frame was recomputed
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["n_reused"] == 2
+    assert manifest["n_failed"] == 0
+
+
+def test_label_frames_stale_fingerprint_recomputes(tmp_path, monkeypatch):
+    frames = _cu_frames(2)
+    label_frames(frames, EmtCalc(), out_dir=tmp_path)
+
+    # A receipt from a different geometry/level of theory must not be reused.
+    result_file = tmp_path / "frame_0000" / "result.json"
+    record = json.loads(result_file.read_text())
+    record["fingerprint"] = "0" * 16
+    result_file.write_text(json.dumps(record))
+
+    counting = _patch_calc(monkeypatch, _FlakyEMT())
+    labeled = label_frames(frames, EmtCalc(), out_dir=tmp_path)
+    assert len(labeled) == 2
+    assert counting.n_compute == 1
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["n_reused"] == 1
 
 
 def test_pipeline_labels_selected_frames(tmp_path):
