@@ -157,3 +157,26 @@ the SQLite index is a disposable cache.
 ::: traincraft.state.log_event
 
 ::: traincraft.state.read_events
+
+---
+
+## Service layer
+
+The HTTP app and MCP server are thin wrappers over `traincraft.service.core`
+(see [Serve Runs to Agents & UIs](../how-to/agent-service.md)).
+
+::: traincraft.service.create_app
+
+::: traincraft.service.create_mcp
+
+::: traincraft.service.core.list_runs
+
+::: traincraft.service.core.get_run
+
+::: traincraft.service.core.get_report
+
+::: traincraft.service.core.get_manifest
+
+::: traincraft.service.core.validate_config_text
+
+::: traincraft.service.core.submit_config

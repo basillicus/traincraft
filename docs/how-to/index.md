@@ -11,3 +11,4 @@ background explanations.
 | [Use Your Own MACE Model](own-mace-model.md) | You have a fine-tuned checkpoint to deploy |
 | [Manage Datasets](datasets.md) | Merging, filtering, and inspecting extxyz datasets |
 | [Run on HPC (Slurm + Apptainer)](hpc.md) | Build the containers and dispatch the pipeline on any Slurm cluster |
+| [Serve Runs to Agents & UIs (HTTP + MCP)](agent-service.md) | Expose run state/reports/submission to dashboards and AI agents |

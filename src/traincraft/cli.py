@@ -172,6 +172,43 @@ def status(run_dir: Path = typer.Argument(..., help="a run directory (e.g. runs/
 
 
 @app.command()
+def serve(
+    outdir: Path = typer.Argument("runs", help="runs root to serve"),
+    host: str = typer.Option("127.0.0.1", help="bind address (keep it local: no auth)"),
+    port: int = typer.Option(8137, help="port"),
+) -> None:
+    """Serve the HTTP API over OUTDIR (OpenAPI docs at /docs).
+
+    Needs the service extras (pixi install -e service). Localhost tool with no
+    auth — don't expose it raw to a network.
+    """
+    try:
+        import uvicorn
+
+        from .service import create_app
+    except ImportError:
+        typer.echo("the HTTP service needs fastapi + uvicorn: pixi install -e service")
+        raise typer.Exit(code=1) from None
+    _setup_logging()
+    uvicorn.run(create_app(outdir), host=host, port=port)
+
+
+@app.command()
+def mcp(outdir: Path = typer.Argument("runs", help="runs root the tools operate on")) -> None:
+    """Run the MCP server on stdio (agent tool access to runs/reports/submission).
+
+    Register with e.g. Claude Code:
+    claude mcp add traincraft -- pixi run -e service traincraft mcp /path/to/runs
+    """
+    try:
+        from .service import create_mcp
+    except ImportError:
+        typer.echo("the MCP server needs the mcp package: pixi install -e service")
+        raise typer.Exit(code=1) from None
+    create_mcp(outdir).run()
+
+
+@app.command()
 def plugins() -> None:
     """List registered plugins by kind."""
     for kind in (

@@ -168,3 +168,7 @@ pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
 traincraft runs [outdir]                    # list all runs + status (default outdir: runs/)
 traincraft status <run-dir>                 # per-stage status of one run (live label progress)
 ```
+
+If the `traincraft` MCP server is registered, prefer its tools (`run_status`,
+`quality_report`, `validate_config`, `submit_run`) over parsing CLI output —
+same operations, structured results. (Setup: `docs/how-to/agent-service.md`.)

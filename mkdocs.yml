@@ -128,6 +128,7 @@ nav:
     - Train & Use Your Own MACE Model: how-to/own-mace-model.md
     - Manage Datasets: how-to/datasets.md
     - Run on HPC (Slurm + Apptainer): how-to/hpc.md
+    - Serve Runs to Agents & UIs: how-to/agent-service.md
   - Reference:
     - reference/index.md
     - CLI: reference/cli.md

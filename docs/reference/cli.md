@@ -172,6 +172,34 @@ a run is, from any login node.
 
 ---
 
+## `traincraft serve`
+
+Serve the HTTP API over a runs directory (needs `pixi install -e service`).
+
+```bash
+traincraft serve [OUTDIR] [--host 127.0.0.1] [--port 8137]
+```
+
+Endpoints: runs list/status/events, quality reports, stage manifests, config
+validation, pipeline submission — OpenAPI docs at `/docs`. **Localhost tool
+with no auth**; see [Serve Runs to Agents & UIs](../how-to/agent-service.md).
+
+---
+
+## `traincraft mcp`
+
+Run the MCP server on stdio — the same operations as agent tools
+(`list_runs`, `run_status`, `quality_report`, `stage_manifest`,
+`validate_config`, `submit_run`).
+
+```bash
+claude mcp add traincraft -- pixi run -e service traincraft mcp /abs/path/to/runs
+```
+
+See [Serve Runs to Agents & UIs](../how-to/agent-service.md).
+
+---
+
 ## `traincraft validate`
 
 Validate a config file without running anything.

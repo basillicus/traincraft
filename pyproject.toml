@@ -26,6 +26,7 @@ pysoftk     = ["pysoftk"]          # separate: polymer builder; install from PyP
 descriptors = ["dscribe"]
 sampling    = ["hiphive"]
 semiempirical = ["tblite"]
+service     = ["fastapi>=0.110", "uvicorn>=0.29", "mcp>=1.2"]
 dev         = ["pytest>=7", "ruff>=0.5", "mypy>=1.8"]
 docs        = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.25"]
 
@@ -98,6 +99,13 @@ pymatgen   = "*"
 [tool.pixi.feature.descriptors.pypi-dependencies]
 dscribe = "*"
 
+# service feature (HTTP API + MCP server for agents/workbench) --------------
+[tool.pixi.feature.service.pypi-dependencies]
+fastapi = ">=0.110"
+uvicorn = ">=0.29"
+mcp     = ">=1.2"
+httpx   = "*"          # fastapi TestClient transport (tests)
+
 # docs feature (MkDocs + Material + mkdocstrings) --------------------------
 [tool.pixi.feature.docs.pypi-dependencies]
 mkdocs-material   = ">=9.5"
@@ -117,6 +125,7 @@ default = { solve-group = "default" }
 dev     = { features = ["dev"],                                    solve-group = "default" }
 science = { features = ["dev", "sampling", "semiempirical", "geometry", "descriptors"] }
 mace    = { features = ["dev", "mace"] }
+service = { features = ["dev", "service"] }
 docs    = { features = ["docs"] }
 
 # Tasks --------------------------------------------------------------------

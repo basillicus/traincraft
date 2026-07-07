@@ -1,0 +1,82 @@
+"""MCP server — the same operations as the HTTP app, as agent tools.
+
+Runs on stdio via ``traincraft mcp [OUTDIR]``. Register with an MCP client,
+e.g. Claude Code:
+
+    claude mcp add traincraft -- pixi run -e service traincraft mcp /path/to/runs
+
+Tool docstrings are the agent's only manual — they state what each tool
+returns *and* how to act on it (e.g. never call a model good without reading
+its quality report).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import core
+
+
+def create_mcp(outdir: str | Path = "runs"):
+    try:
+        from mcp.server.fastmcp import FastMCP
+    except ImportError as exc:  # pragma: no cover
+        raise ImportError(
+            "the MCP server needs the mcp package — install with: pixi install -e service"
+        ) from exc
+
+    outdir = Path(outdir)
+    server = FastMCP(
+        "traincraft",
+        instructions=(
+            "TrainCraft generates MLIP training datasets and fine-tunes MACE "
+            f"models. These tools operate on the runs directory `{outdir}`. "
+            "Judge a trained model ONLY by its quality report "
+            "(quality_report tool) — never from training logs alone."
+        ),
+    )
+
+    @server.tool()
+    def list_runs() -> list[dict]:
+        """List every TrainCraft run with its status (running/completed/failed/…),
+        last active stage, engine and timestamps. Start here to find a run."""
+        return core.list_runs(outdir)
+
+    @server.tool()
+    def run_status(name: str) -> dict:
+        """Per-stage status of one run: state (pending/running/done/cached/failed),
+        frame counts, wall times, errors, and live labeling progress. Use this to
+        answer 'where is my run?' — do not parse logs."""
+        return core.get_run(outdir, name)
+
+    @server.tool()
+    def quality_report(name: str) -> dict:
+        """The run's validation quality report: RMSE/MAE per property,
+        per-element force errors, threshold checks and the overall pass/fail.
+        Read this before making ANY claim about a trained model's quality, and
+        report the metrics + verdict to the user."""
+        return core.get_report(outdir, name)
+
+    @server.tool()
+    def stage_manifest(name: str, stage: str) -> dict:
+        """A stage's manifest.json. stage='label' → level of theory + counts
+        (n_attempted/n_failed/n_reused) + per-frame errors; stage='train' → the
+        exact rendered training command, heads, and split sizes."""
+        return core.get_manifest(outdir, name, stage)
+
+    @server.tool()
+    def validate_config(toml_text: str) -> dict:
+        """Validate TrainCraft TOML config text without running anything.
+        Returns {valid, name, stages, errors}. ALWAYS validate before submitting;
+        fix every error rather than guessing at field names."""
+        return core.validate_config_text(toml_text)
+
+    @server.tool()
+    def submit_run(config_path: str, force: bool = False) -> dict:
+        """Start the pipeline for a config FILE PATH (Slurm if configured, else a
+        detached local process) and return immediately. Confirm with the user
+        before submitting anything expensive (DFT labeling, MACE training).
+        Track progress afterwards with run_status."""
+        return core.submit_config(config_path, force=force)
+
+    return server
