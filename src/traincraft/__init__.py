@@ -25,6 +25,7 @@ from .labeling import label_frames
 from .orchestration import run_pipeline
 from .sampling import run_sampling
 from .selection import run_funnel
+from .state import RunIndex, run_status
 from .training import run_training
 from .validation import ValidationResult, run_validation
 
@@ -34,6 +35,7 @@ __all__ = [
     "Dataset",
     "Provenance",
     "Result",
+    "RunIndex",
     "Structure",
     "TrainCraftConfig",
     "ValidationResult",
@@ -51,6 +53,7 @@ __all__ = [
     "run_funnel",
     "run_pipeline",
     "run_sampling",
+    "run_status",
     "run_training",
     "run_validation",
     "write_frames",

@@ -65,7 +65,10 @@ dependencies are on the path.
    `traincraft validate <file>` and fix every error *before* running.
 4. **Run.** `pixi run -e <env> traincraft run <file>`. Confirm with the user before
    launching anything long (MD, MACE training, Slurm submission).
-5. **Review.** Read the outputs under `runs/<run.name>/` (see *Outputs* below).
+5. **Review.** Check `traincraft status runs/<run.name>` (per-stage state, frame
+   counts, failures, live labeling progress) and read the outputs under
+   `runs/<run.name>/` (see *Outputs* below). `traincraft runs [outdir]` lists all
+   runs with their status.
 6. **Show the geometry.** Offer to render it (see *Visualising*, below) — the user
    is usually on a headless VM.
 
@@ -127,7 +130,11 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
 - `selected/selected.extxyz` — what survived the selection funnel.
 - `labeled_dft/labeled.extxyz` (+ `manifest.json`) — DFT-labeled frames. The
   manifest records `n_attempted`/`n_failed`/`n_reused` and per-frame errors;
-  failed frames leave their input quarantined in `frame_XXXX/input.extxyz`.
+  `receipts.jsonl` has one line per attempt (live progress), failed inputs are
+  quarantined in `failed.extxyz` with the DFT scratch snapshotted to
+  `failed/frame_N/`. All bookkeeping is append-only files — no dir per frame.
+- `events.jsonl` — the run's state log (one line per stage start/done/failure).
+  Prefer `traincraft status <run-dir>` over parsing logs to see where a run is.
 - `dataset.extxyz` — the assembled dataset at the run root.
 - `model/<name>.model` (+ `manifest.json`, `valid.xyz` holdout) — a
   trained/fine-tuned MACE model.
@@ -158,4 +165,6 @@ traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
 pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
                                             # (geometry|sample|select|label|dataset|train|validate)
+traincraft runs [outdir]                    # list all runs + status (default outdir: runs/)
+traincraft status <run-dir>                 # per-stage status of one run (live label progress)
 ```

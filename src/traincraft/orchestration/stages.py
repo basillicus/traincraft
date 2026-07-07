@@ -27,9 +27,11 @@ the keys and recomputes regardless.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
+import time
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +44,7 @@ from ..geometry import build_geometry
 from ..labeling import label_frames
 from ..sampling import run_sampling
 from ..selection import run_funnel
+from ..state import log_event
 from ..training import run_training
 from ..validation import REPORT_NAME, load_reference_frames, resolve_calculator, run_validation
 
@@ -175,21 +178,47 @@ def _fresh(artifact: Path, key: str) -> bool:
 
 # --- individual stages ------------------------------------------------------
 
+def _emit(ws: Workspace, stage: str, event: str, **data) -> None:
+    log_event(ws.root, stage, event, **data)
+
+
+def _instrumented(fn):
+    """Emit a ``failed`` event (then re-raise) when a stage dies."""
+    stage = fn.__name__.removeprefix("stage_")
+
+    @functools.wraps(fn)
+    def wrapper(config, ws, force=False):
+        try:
+            return fn(config, ws, force=force)
+        except Exception as exc:
+            _emit(ws, stage, "failed", error=f"{type(exc).__name__}: {exc}")
+            raise
+
+    return wrapper
+
+
+@_instrumented
 def stage_geometry(config, ws, force=False):
     out = _artifact_path(ws, "geometry")
     key = _stage_key(config, ws, "geometry")
     if not force and _fresh(out, key):
         logger.info("geometry: up to date, skipping (%s)", out)
+        _emit(ws, "geometry", "skipped", artifact=str(out))
         return read_frames(out)
     if config.geometry is None:
         raise ValueError("config has no [geometry] section: nothing to build")
+    _emit(ws, "geometry", "start")
+    t0 = time.perf_counter()
     structure = build_geometry(config.geometry)
     ws.subdir("structures")
     write_frames(out, [structure])
     _write_key(out, key)
+    _emit(ws, "geometry", "done", n_frames=1,
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
     return [structure]
 
 
+@_instrumented
 def stage_sample(config, ws, force=False):
     if config.sampling is None:
         return _latest_upstream(ws, "sample")
@@ -197,18 +226,24 @@ def stage_sample(config, ws, force=False):
     key = _stage_key(config, ws, "sample")
     if not force and _fresh(out, key):
         logger.info("sample: up to date, skipping (%s)", out)
+        _emit(ws, "sample", "skipped", artifact=str(out))
         return read_frames(out)
     if config.calculator is None:
         raise ValueError("[sampling] needs a [calculator]")
     structure = _latest_upstream(ws, "sample")[0]
     calc = make_calculator(config.calculator)
     job = ws.job("candidates")
+    _emit(ws, "sample", "start")
+    t0 = time.perf_counter()
     candidates = run_sampling(structure, calc, job, config.sampling)
     write_frames(out, candidates)
     _write_key(out, key)
+    _emit(ws, "sample", "done", n_frames=len(candidates),
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
     return candidates
 
 
+@_instrumented
 def stage_select(config, ws, force=False):
     if config.selection is None:
         return _latest_upstream(ws, "select")
@@ -216,14 +251,20 @@ def stage_select(config, ws, force=False):
     key = _stage_key(config, ws, "select")
     if not force and _fresh(out, key):
         logger.info("select: up to date, skipping (%s)", out)
+        _emit(ws, "select", "skipped", artifact=str(out))
         return read_frames(out)
+    _emit(ws, "select", "start")
+    t0 = time.perf_counter()
     selected = run_funnel(_latest_upstream(ws, "select"), config.selection)
     ws.subdir("selected")
     write_frames(out, selected)
     _write_key(out, key)
+    _emit(ws, "select", "done", n_frames=len(selected),
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
     return selected
 
 
+@_instrumented
 def stage_label(config, ws, force=False):
     if config.labeling is None:
         return _latest_upstream(ws, "label")
@@ -231,9 +272,12 @@ def stage_label(config, ws, force=False):
     key = _stage_key(config, ws, "label")
     if not force and _fresh(out, key):
         logger.info("label: up to date, skipping (%s)", out)
+        _emit(ws, "label", "skipped", artifact=str(out))
         return read_frames(out)
     job = ws.job("labeled_dft")
     frames = _latest_upstream(ws, "label")
+    _emit(ws, "label", "start", n_in=len(frames))
+    t0 = time.perf_counter()
     labeled = label_frames(
         frames,
         config.labeling.calculator,
@@ -242,9 +286,14 @@ def stage_label(config, ws, force=False):
     )
     write_frames(out, labeled)
     _write_key(out, key)
+    manifest = json.loads((job.dir / "manifest.json").read_text())
+    _emit(ws, "label", "done", n_frames=len(labeled), n_failed=manifest["n_failed"],
+          n_reused=manifest["n_reused"],
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
     return labeled
 
 
+@_instrumented
 def stage_dataset(config, ws, force=False):
     frames = _latest_upstream(ws, "dataset")
     if config.dataset is None:
@@ -253,14 +302,20 @@ def stage_dataset(config, ws, force=False):
     key = _stage_key(config, ws, "dataset")
     if not force and _fresh(ds.path, key):
         logger.info("dataset: up to date, skipping (%s)", ds.path)
+        _emit(ws, "dataset", "skipped", artifact=str(ds.path))
         return frames
+    _emit(ws, "dataset", "start")
+    t0 = time.perf_counter()
     ds.append(frames)
     ds.write()
     _write_key(ds.path, key)
     logger.info("dataset written: %s (%d frames)", ds.path, len(ds))
+    _emit(ws, "dataset", "done", n_frames=len(ds),
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(ds.path))
     return frames
 
 
+@_instrumented
 def stage_train(config, ws, force=False):
     if config.training is None:
         return _latest_upstream(ws, "train")
@@ -269,14 +324,19 @@ def stage_train(config, ws, force=False):
     key = _stage_key(config, ws, "train")
     if not force and _fresh(manifest, key):
         logger.info("train: up to date, skipping (%s)", manifest)
+        _emit(ws, "train", "skipped", artifact=str(manifest))
         return _training_frames(config, ws)
     frames = _training_frames(config, ws)
+    _emit(ws, "train", "start", n_in=len(frames))
+    t0 = time.perf_counter()
     result = run_training(frames, config.training, job)
     _write_key(manifest, key)
     logger.info(
         "trained '%s' on %d frames (model: %s)",
         config.training.name, result.n_train, result.model_path,
     )
+    _emit(ws, "train", "done", n_frames=result.n_train,
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(result.model_path))
     return frames
 
 
@@ -289,6 +349,7 @@ def _training_frames(config, ws) -> list:
     return _latest_upstream(ws, "train")
 
 
+@_instrumented
 def stage_validate(config, ws, force=False):
     if config.validation is None:
         return _latest_upstream(ws, "validate")
@@ -296,15 +357,20 @@ def stage_validate(config, ws, force=False):
     key = _stage_key(config, ws, "validate")
     if not force and _fresh(out, key):
         logger.info("validate: up to date, skipping (%s)", out)
+        _emit(ws, "validate", "skipped", artifact=str(out))
         return _validation_frames(config, ws)
     frames = _validation_frames(config, ws)
     calc_cfg = resolve_calculator(config.validation, ws.root / "model" / "manifest.json")
+    _emit(ws, "validate", "start", n_in=len(frames))
+    t0 = time.perf_counter()
     result = run_validation(frames, calc_cfg, config.validation, out_dir=ws.root / "validation")
     _write_key(out, key)
     verdict = {True: "passed", False: "FAILED", None: "no thresholds set"}[result.passed]
     logger.info(
         "validated %d frames (%s): %s", result.n_frames, verdict, result.report_path
     )
+    _emit(ws, "validate", "done", n_frames=result.n_frames, passed=result.passed,
+          wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
     return frames
 
 

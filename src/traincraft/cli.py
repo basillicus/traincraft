@@ -10,6 +10,7 @@ import typer
 from .config import dump_starter_config, load_config
 from .core import available
 from .orchestration import STAGE_ORDER, run_pipeline, run_stage, submit_slurm
+from .state import RunIndex, run_status
 
 app = typer.Typer(
     add_completion=False,
@@ -113,6 +114,61 @@ def new(path: Path = typer.Argument(...)) -> None:
         raise typer.Exit(code=1)
     path.write_text(dump_starter_config())
     typer.echo(f"wrote starter config: {path}")
+
+
+@app.command()
+def runs(outdir: Path = typer.Argument("runs", help="runs root (the [run].outdir)")) -> None:
+    """List all runs under OUTDIR with their current status.
+
+    Backed by the SQLite index (<outdir>/index.db), refreshed lazily from each
+    run's events.jsonl. The index is a cache: deleting it is always safe.
+    """
+    if not outdir.is_dir():
+        typer.echo(f"no such directory: {outdir}")
+        raise typer.Exit(code=1)
+    index = RunIndex(outdir)
+    index.refresh()
+    entries = index.runs()
+    if not entries:
+        typer.echo(f"no runs found under {outdir}")
+        return
+    typer.echo(f"{'RUN':<24} {'STATUS':<10} {'LAST STAGE':<12} {'UPDATED':<20} ENGINE")
+    for st in entries:
+        typer.echo(
+            f"{st['name']:<24} {st['status']:<10} {st['last_stage'] or '-':<12} "
+            f"{st['updated'] or '-':<20} {st['engine'] or '-'}"
+        )
+
+
+@app.command()
+def status(run_dir: Path = typer.Argument(..., help="a run directory (e.g. runs/<name>)")) -> None:
+    """Per-stage status of one run, read from its events.jsonl."""
+    st = run_status(run_dir)
+    if st["status"] == "empty":
+        typer.echo(f"no run state recorded in {run_dir} (no events.jsonl)")
+        raise typer.Exit(code=1)
+    typer.echo(f"run: {st['name']}  [{st['status']}]  engine={st['engine'] or '-'}")
+    names = st["planned"] or [n for n in STAGE_ORDER if n in st["stages"]]
+    for name in names:
+        stage = st["stages"].get(name)
+        if stage is None:
+            typer.echo(f"  {name:<10} pending")
+            continue
+        parts = [stage["state"]]
+        if "n_frames" in stage:
+            parts.append(f"{stage['n_frames']} frames")
+        if stage.get("n_failed"):
+            parts.append(f"{stage['n_failed']} failed")
+        if "passed" in stage:
+            parts.append({True: "passed", False: "FAILED", None: "no thresholds"}[stage["passed"]])
+        if "wall_seconds" in stage:
+            parts.append(f"{stage['wall_seconds']}s")
+        if "progress" in stage:
+            p = stage["progress"]
+            parts.append(f"{p['n_done']} done / {p['n_failed']} failed so far")
+        if "error" in stage:
+            parts.append(stage["error"])
+        typer.echo(f"  {name:<10} {'  '.join(parts)}")
 
 
 @app.command()

@@ -123,6 +123,55 @@ The GPU stages (`sample`, `train`, `validate`) run in `traincraft-mlip.sif` with
 
 ---
 
+## `traincraft runs`
+
+List every run under an output directory with its current status.
+
+```bash
+traincraft runs [OUTDIR]        # default: runs/
+```
+
+```
+RUN                      STATUS     LAST STAGE   UPDATED                    ENGINE
+cnt_water_600K           running    label        2026-07-07T15:58:11+00:00  slurm
+validate_model           completed  validate     2026-07-07T16:11:02+00:00  local
+seed_run                 failed     sample       2026-07-06T09:12:40+00:00  local
+```
+
+Backed by a SQLite index (`<outdir>/index.db`), refreshed lazily from each run's
+`events.jsonl` — only logs that changed since the last look are re-read, so this
+stays fast with thousands of runs. The index is a **disposable cache**: deleting
+`index.db` is always safe (it is rebuilt on the next call), and compute jobs
+never write to it — on HPC they only append to their own run's event log, which
+is why the whole scheme is safe on Lustre/NFS.
+
+---
+
+## `traincraft status`
+
+Per-stage status of a single run, read from its `events.jsonl`.
+
+```bash
+traincraft status RUN_DIR       # e.g. traincraft status runs/cnt_water_600K
+```
+
+```
+run: cnt_water_600K  [running]  engine=slurm
+  geometry   done  1 frames  0.4s
+  sample     done  2000 frames  841.2s
+  select     done  400 frames  12.1s
+  label      running  231 done / 4 failed so far
+  validate   pending
+```
+
+States per stage: `pending` (not reached), `running`, `done`, `cached` (skipped —
+artifact up to date), `failed` (with the error message). While the `label` stage
+runs, live frame counts are read from `labeled_dft/receipts.jsonl`. Every run
+directory carries its own state — no daemon or database is required to ask where
+a run is, from any login node.
+
+---
+
 ## `traincraft validate`
 
 Validate a config file without running anything.

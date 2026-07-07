@@ -141,3 +141,19 @@ frames = tc.read_frames("dataset.extxyz")
 ::: traincraft.validation.validate.load_reference_frames
 
 ::: traincraft.validation.validate.resolve_calculator
+
+---
+
+## Run state
+
+Event logs + run index (see the [CLI's `runs`/`status`](cli.md#traincraft-runs)
+for the command-line view). One `events.jsonl` per run is the source of truth;
+the SQLite index is a disposable cache.
+
+::: traincraft.state.run_status
+
+::: traincraft.state.RunIndex
+
+::: traincraft.state.log_event
+
+::: traincraft.state.read_events

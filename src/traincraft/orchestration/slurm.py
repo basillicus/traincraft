@@ -41,6 +41,7 @@ from pathlib import Path
 
 from ..config import TrainCraftConfig
 from ..core import Workspace
+from ..state import log_event
 from .stages import enabled_stages, workspace_for
 
 logger = logging.getLogger(__name__)
@@ -213,4 +214,10 @@ def submit(
             raise RuntimeError(f"could not parse job id from sbatch output: {out.stdout!r}")
         job.job_id = prev_id = match.group(1)
         logger.info("submitted %s as job %s (after %s)", job.stage, job.job_id, job.depends_on)
+    log_event(
+        ws.root, "run", "start",
+        engine="slurm",
+        stages=[j.stage for j in jobs],
+        jobs={j.stage: j.job_id for j in jobs},
+    )
     return jobs

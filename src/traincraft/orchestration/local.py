@@ -14,8 +14,10 @@ import numpy as np
 
 from ..config import TrainCraftConfig
 from ..datasets import Dataset
+from ..state import log_event
 from ..validation import REPORT_NAME
 from .stages import (
+    enabled_stages,
     stage_dataset,
     stage_geometry,
     stage_label,
@@ -36,6 +38,7 @@ def run_pipeline(config: TrainCraftConfig, *, force: bool = False) -> dict:
     ws = workspace_for(config)
     if config.run.seed is not None:
         np.random.seed(config.run.seed)
+    log_event(ws.root, "run", "start", engine="local", stages=enabled_stages(config))
 
     stage_geometry(config, ws, force=force)
     candidates = stage_sample(config, ws, force=force)
@@ -62,4 +65,5 @@ def run_pipeline(config: TrainCraftConfig, *, force: bool = False) -> dict:
         report_path = ws.root / "validation" / REPORT_NAME
         summary["quality_report"] = str(report_path)
         summary["validation_passed"] = json.loads(report_path.read_text())["passed"]
+    log_event(ws.root, "run", "done", summary=summary)
     return summary

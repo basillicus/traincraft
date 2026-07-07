@@ -262,10 +262,22 @@ Acceptance
 
 **Goal:** parallelism without touching the science.
 
+### ✅ Run-state layer  *(done)*
+
+- `state.py` — one append-only `events.jsonl` per run (source of truth; safe on
+  Lustre, no per-frame files) + a disposable SQLite index (`<outdir>/index.db`)
+  refreshed lazily by the CLI. `traincraft runs` / `traincraft status` expose it;
+  labeling progress streams live from `receipts.jsonl`. This is the read API the
+  agent (L1) and the workbench build on.
+
+### Remaining
+
 Deliverables
 - `orchestration/` — `local` engine hardened (threadpool for independent jobs);
   QuACC adapter expressing the AL loop as a DAG with parallel explore/label fan-out.
   Engine chosen by simplicity after the core is proven.
+- Thin FastAPI/MCP service over `state.py` + `run_stage` (submit, list, status,
+  report retrieval) — the programmatic surface for agents and the web UI.
 
 Acceptance
 - The same AL workflow runs under `local` and the chosen engine with identical
