@@ -7,10 +7,10 @@ dispatches as separate, dependency-chained jobs; the local engine just calls the
 in order in one process.
 
 Artifacts (under the run workspace):
-    geometry -> structures/initial.extxyz
-    sample   -> candidates/candidates.extxyz
+    geometry -> structures/initial.extxyz      (N seed structures)
+    sample   -> candidates/candidates.extxyz   (every seed sampled, pooled)
     select   -> selected/selected.extxyz
-    label    -> labeled_dft/labeled.extxyz  (+ manifest.json, frame_*/)
+    label    -> labeled_dft/labeled.extxyz     (+ manifest.json, receipts.jsonl)
     dataset  -> <dataset.path>/ (a Dataset)
     train    -> model/ (mace_run_train: <name>.model + manifest.json)
 
@@ -40,7 +40,7 @@ from ..calculators import make_calculator
 from ..config import TrainCraftConfig
 from ..core import Workspace
 from ..datasets import Dataset, read_frames, write_frames
-from ..geometry import build_geometry
+from ..geometry import build_geometries
 from ..labeling import label_frames
 from ..sampling import run_sampling
 from ..selection import run_funnel
@@ -209,13 +209,13 @@ def stage_geometry(config, ws, force=False):
         raise ValueError("config has no [geometry] section: nothing to build")
     _emit(ws, "geometry", "start")
     t0 = time.perf_counter()
-    structure = build_geometry(config.geometry)
+    structures = build_geometries(config.geometry)
     ws.subdir("structures")
-    write_frames(out, [structure])
+    write_frames(out, structures)
     _write_key(out, key)
-    _emit(ws, "geometry", "done", n_frames=1,
+    _emit(ws, "geometry", "done", n_frames=len(structures),
           wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
-    return [structure]
+    return structures
 
 
 @_instrumented
@@ -230,12 +230,17 @@ def stage_sample(config, ws, force=False):
         return read_frames(out)
     if config.calculator is None:
         raise ValueError("[sampling] needs a [calculator]")
-    structure = _latest_upstream(ws, "sample")[0]
+    seeds = _latest_upstream(ws, "sample")
     calc = make_calculator(config.calculator)
-    job = ws.job("candidates")
-    _emit(ws, "sample", "start")
+    _emit(ws, "sample", "start", n_in=len(seeds))
     t0 = time.perf_counter()
-    candidates = run_sampling(structure, calc, job, config.sampling)
+    candidates: list = []
+    for i, seed in enumerate(seeds):
+        # Every seed structure is sampled; each gets its own sampler job dir so
+        # trajectory artifacts don't collide. Seeds number 10s-100s (conformers,
+        # replicas) — frame-scale fan-out (100k+) must shard per worker instead.
+        job = ws.job("candidates") if len(seeds) == 1 else ws.job("candidates", f"seed_{i:03d}")
+        candidates.extend(run_sampling(seed, calc, job, config.sampling))
     write_frames(out, candidates)
     _write_key(out, key)
     _emit(ws, "sample", "done", n_frames=len(candidates),

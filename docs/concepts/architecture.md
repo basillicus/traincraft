@@ -39,7 +39,7 @@ or draws from it.
 Every stage takes typed config objects and returns typed outputs:
 
 ```python
-build_geometry(GeometryConfig) → Structure
+build_geometries(GeometryConfig) → list[Structure]
 make_calculator(CalculatorConfig) → ASE Calculator
 run_sampling(structure, calc, job, SamplingConfig) → list[Structure]
 run_funnel(frames, SelectionConfig) → list[Structure]

@@ -1,4 +1,9 @@
-"""Source: build a molecule from a SMILES string via RDKit ETKDG."""
+"""Source: build a molecule from a SMILES string via RDKit ETKDG.
+
+``n_conformers > 1`` returns every embedded conformer as its own seed
+structure (they all share the fragment SMILES, so MC conformer moves work
+on each).
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,7 @@ from ...core import Provenance, Structure, register, set_fragments
 
 
 @register("source", "smiles")
-def source_smiles(cfg) -> Structure:
+def source_smiles(cfg) -> Structure | list[Structure]:
     try:
         from rdkit import Chem
         from rdkit.Chem import AllChem
@@ -41,34 +46,41 @@ def source_smiles(cfg) -> Structure:
     if cfg.optimize:
         AllChem.MMFFOptimizeMoleculeConfs(mol, numThreads=1)
 
-    conf = mol.GetConformer(0)
-    positions = np.array(conf.GetPositions())
-    symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
-
     from ase import Atoms
 
-    atoms = Atoms(symbols=symbols, positions=positions)
-    atoms.center(vacuum=cfg.vacuum / 2)
-
-    # All atoms form a single mobile fragment (id 0).
-    set_fragments(atoms, np.zeros(len(atoms), dtype=int))
-
+    symbols = [atom.GetSymbol() for atom in mol.GetAtoms()]
     canonical = Chem.MolToSmiles(Chem.MolFromSmiles(cfg.smiles))
 
-    return Structure.from_ase(
-        atoms,
-        provenance=Provenance(
-            origin="generated",
-            source=f"source:smiles:{cfg.smiles}",
-            extra={
-                "smiles": canonical,
-                "n_conformers": cfg.n_conformers,
-                # Record the *original* SMILES (not the canonical one) so a conformer
-                # rebuild reproduces the exact atom order of `atoms` — the MC
-                # conformer move copies coordinates index-for-index, so a reordered
-                # rebuild would put each element's coords on the wrong atom. See
-                # sampling.monte_carlo._move_conformer.
-                "fragment_smiles": {"0": cfg.smiles},
-            },
-        ),
-    )
+    structures: list[Structure] = []
+    for k, conf_id in enumerate(ids):
+        positions = np.array(mol.GetConformer(conf_id).GetPositions())
+        atoms = Atoms(symbols=symbols, positions=positions)
+        atoms.center(vacuum=cfg.vacuum / 2)
+
+        # All atoms form a single mobile fragment (id 0).
+        set_fragments(atoms, np.zeros(len(atoms), dtype=int))
+
+        extra = {
+            "smiles": canonical,
+            "n_conformers": cfg.n_conformers,
+            # Record the *original* SMILES (not the canonical one) so a conformer
+            # rebuild reproduces the exact atom order of `atoms` — the MC
+            # conformer move copies coordinates index-for-index, so a reordered
+            # rebuild would put each element's coords on the wrong atom. See
+            # sampling.monte_carlo._move_conformer.
+            "fragment_smiles": {"0": cfg.smiles},
+        }
+        if len(ids) > 1:
+            extra["conformer"] = k
+        structures.append(
+            Structure.from_ase(
+                atoms,
+                provenance=Provenance(
+                    origin="generated",
+                    source=f"source:smiles:{cfg.smiles}",
+                    extra=extra,
+                ),
+            )
+        )
+
+    return structures if len(structures) > 1 else structures[0]

@@ -100,6 +100,17 @@ Acceptance (met)
 - `examples/15_h_graphite_intercalation.toml` and `16_slab_constraints_md.toml`
   run end-to-end (zero deps); `17_water_box_liquid.toml` runs in the science env.
 
+### ✅ Multi-structure geometry  *(done)*
+
+- The geometry stage emits **N seed structures**, not one: `build_geometries`
+  is the pipeline API (sources/builders may return a list), the sampling stage
+  samples *every* seed (per-seed job dirs, pooled candidates, parent hash in
+  each frame's provenance). Enabled producers: `[geometry] replicate = N`
+  (derived per-replica seeds → independent packings/alloys), `smiles`
+  `n_conformers > 1`, `file` `index = ":"` (multi-frame file — the entry point
+  for externally generated sets). This is the prerequisite for diffusion-model
+  sources (MatterGen etc.), which will land as multi-yield `source` plugins.
+
 ### Remaining Phase-1 item
 
 - Builder: `polymer` (PySoftK). Deferred — the PySoftK dependency is not reliably

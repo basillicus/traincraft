@@ -20,7 +20,7 @@ from .core import (
     register,
 )
 from .datasets import Dataset, read_frames, write_frames
-from .geometry import build_geometry
+from .geometry import build_geometries, build_geometry
 from .labeling import label_frames
 from .orchestration import run_pipeline
 from .sampling import run_sampling
@@ -41,6 +41,7 @@ __all__ = [
     "ValidationResult",
     "Workspace",
     "available",
+    "build_geometries",
     "build_geometry",
     "get",
     "label_frames",

@@ -122,6 +122,10 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   spacing dial.
 - **Fragments:** framework atoms (tube / slab / substrate) are tagged
   `tc_fragment = -1`; each mobile molecule gets its own id `>= 0`.
+- **Multiple seed structures:** `[geometry] replicate = N` builds N independent
+  variants (stochastic builders get derived seeds); `smiles` with
+  `n_conformers > 1` and `file` with `index = ":"` also yield several seeds.
+  Every seed is sampled and the candidates pooled before selection.
 
 ## 📂 Outputs (under `runs/<run.name>/`)
 

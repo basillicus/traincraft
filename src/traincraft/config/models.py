@@ -43,6 +43,9 @@ class RunConfig(TCModel):
 class FileSource(TCModel):
     type: Literal["file"] = "file"
     path: FsPath  # any ASE-readable format
+    # ASE image index into a multi-frame file: an int (-1 = last frame, the ASE
+    # default) or a slice string — ":" turns every frame into a seed structure.
+    index: int | str = -1
 
 
 class ScratchSource(TCModel):
@@ -543,11 +546,17 @@ class GeometryConfig(TCModel):
     source: SourceConfig | None = None
     builder: BuilderConfig | None = None
     transforms: list[TransformConfig] = Field(default_factory=list)
+    # Build the geometry this many times; a source/builder with a 'seed' field
+    # gets a distinct derived seed per replica, so stochastic builders yield N
+    # independent seed structures (packings, alloy arrangements, ...).
+    replicate: int = 1
 
     @model_validator(mode="after")
     def _need_one(self) -> GeometryConfig:
         if self.source is None and self.builder is None:
             raise ValueError("geometry needs a 'source' or a 'builder'")
+        if self.replicate < 1:
+            raise ValueError("geometry 'replicate' must be >= 1")
         return self
 
 

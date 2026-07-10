@@ -15,7 +15,8 @@ cfg  = tc.load_config("my_run.toml")   # → TrainCraftConfig
 cfg2 = tc.loads_config(toml_string)    # → TrainCraftConfig
 
 # Pipeline stages (pure functions — same ones the CLI calls)
-structure  = tc.build_geometry(cfg.geometry)
+seeds      = tc.build_geometries(cfg.geometry)  # N seed structures
+structure  = tc.build_geometry(cfg.geometry)    # exactly-one convenience
 calc       = tc.make_calculator(cfg.calculator)
 frames     = tc.run_sampling(structure, calc, job, cfg.sampling)
 selected   = tc.run_funnel(frames, cfg.selection)
@@ -76,6 +77,8 @@ frames = tc.read_frames("dataset.extxyz")
 ---
 
 ## Geometry
+
+::: traincraft.geometry.build_geometries
 
 ::: traincraft.geometry.build_geometry
 

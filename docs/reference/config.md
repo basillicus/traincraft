@@ -44,11 +44,12 @@ seed   = 42
 
 ## `[geometry]`
 
-Specifies the initial structure. Exactly one of `source` or `builder` must be set.
-Transforms are optional and applied in order.
+Specifies the initial structure(s). Exactly one of `source` or `builder` must be
+set. Transforms are optional and applied in order.
 
 ```toml
 [geometry]              # section header (optional if using sub-tables)
+replicate = 1           # build N independent variants (see below)
 
 [geometry.source]       # OR [geometry.builder]
 type = "..."
@@ -56,6 +57,17 @@ type = "..."
 [[geometry.transforms]]
 type = "..."
 ```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `replicate` | `int` | `1` | Build the geometry N times. A source/builder with a `seed` field gets a distinct derived seed per replica (base seed + replica index), so stochastic builders yield N *independent* seed structures — e.g. 20 different liquid packings or alloy arrangements. |
+
+**Multi-structure geometries.** A geometry may resolve to *several* seed
+structures — via `replicate`, a `smiles` source with `n_conformers > 1`, or a
+`file` source with `index = ":"`. All of them land in
+`structures/initial.extxyz`, and **every seed is sampled** by the sampling
+stage (candidates are pooled before selection, and each candidate records its
+parent seed in its provenance).
 
 ---
 
@@ -66,6 +78,7 @@ type = "..."
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Path to any ASE-readable file (extxyz, POSCAR, CIF, xyz, …) |
+| `index` | `int \| str` | `-1` | ASE image index into a multi-frame file: an int picks one frame (`-1` = last), a slice string like `":"` makes **every** frame a seed structure — how a trajectory or an externally generated set enters the pipeline |
 
 ### `type = "scratch"`
 
@@ -83,7 +96,7 @@ Requires RDKit (`pixi install -e science`).
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `smiles` | `str` | required | SMILES string (canonicalised automatically) |
-| `n_conformers` | `int` | `1` | Number of ETKDG conformers to generate |
+| `n_conformers` | `int` | `1` | Number of ETKDG conformers to generate; `> 1` yields one seed structure per conformer |
 | `optimize` | `bool` | `true` | Run MMFF geometry optimisation |
 | `seed` | `int \| null` | `null` | RNG seed for conformer embedding |
 | `vacuum` | `float` | `6.0` | Vacuum padding in Å |

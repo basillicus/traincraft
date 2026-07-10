@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from traincraft.config.models import (
+    AlloyComponent,
     CrystalBuilder,
     DatasetConfig,
     EmtCalc,
@@ -74,13 +75,13 @@ def test_unchanged_config_does_not_rebuild(tmp_path, monkeypatch):
     run_stage("geometry", cfg, ws)
 
     calls = {"n": 0}
-    real = st.build_geometry
+    real = st.build_geometries
 
     def counting(geometry_cfg):
         calls["n"] += 1
         return real(geometry_cfg)
 
-    monkeypatch.setattr(st, "build_geometry", counting)
+    monkeypatch.setattr(st, "build_geometries", counting)
 
     run_stage("geometry", cfg, ws)  # same config -> cached, no rebuild
     assert calls["n"] == 0
@@ -94,6 +95,34 @@ def test_changed_geometry_config_invalidates(tmp_path):
     # Editing the builder changes the geometry key, so it rebuilds (bigger cell).
     big = run_stage("geometry", _cfg(tmp_path, supercell=(3, 3, 3)), ws)[0]
     assert len(big.atoms) != len(small.atoms)
+
+
+def test_multi_seed_geometry_flows_through_sampling(tmp_path):
+    cfg = _cfg(tmp_path).model_copy(
+        update={
+            "geometry": GeometryConfig(
+                builder=CrystalBuilder(
+                    name="Cu", crystalstructure="fcc", a=3.6, cubic=True,
+                    supercell=(2, 2, 2),
+                    composition=[AlloyComponent(element="Ni", ratio=0.5)],
+                    seed=3,
+                ),
+                replicate=2,
+            )
+        }
+    )
+    ws = workspace_for(cfg)
+
+    seeds = run_stage("geometry", cfg, ws)
+    assert len(seeds) == 2
+    assert seeds[0].hash != seeds[1].hash  # replica-derived seeds -> distinct alloys
+
+    candidates = run_stage("sample", cfg, ws)
+    # every seed structure was sampled, and each frame knows its parent
+    parents = {s.provenance.parents[0] for s in candidates}
+    assert parents == {s.hash for s in seeds}
+    assert (ws.root / "candidates" / "seed_000" / "md.traj").exists()
+    assert (ws.root / "candidates" / "seed_001" / "md.traj").exists()
 
 
 def test_geometry_change_cascades_to_sample(tmp_path):

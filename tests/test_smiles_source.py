@@ -59,3 +59,14 @@ def test_deterministic_with_seed():
     np.testing.assert_allclose(
         s1.atoms.get_positions(), s2.atoms.get_positions(), atol=1e-4
     )
+
+
+def test_multiple_conformers_all_returned():
+    cfg = SmilesSource(smiles="OCCCO", n_conformers=3, seed=1)
+    out = source_smiles(cfg)
+    assert isinstance(out, list)
+    assert len(out) == 3
+    assert len({s.hash for s in out}) == 3  # geometrically distinct
+    assert [s.provenance.extra["conformer"] for s in out] == [0, 1, 2]
+    # every conformer keeps the fragment SMILES needed by MC conformer moves
+    assert all(s.provenance.extra["fragment_smiles"] == {"0": "OCCCO"} for s in out)
