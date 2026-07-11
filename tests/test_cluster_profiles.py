@@ -85,6 +85,20 @@ def test_inline_stage_deep_merges_over_profile_stage(clusters_dir):
     assert cfg.orchestration.slurm.stages["sample"].gpus == 1
 
 
+def test_profile_carries_host_and_remote_root(clusters_dir):
+    (clusters_dir / "leonardo.toml").write_text(
+        'host = "leonardo"\nremote_root = "$SCRATCH/traincraft-runs"\n' + _LEONARDO
+    )
+    cfg = loads_config(
+        '[orchestration]\nengine = "slurm"\n'
+        '[orchestration.slurm]\nprofile = "leonardo"\n'
+    )
+    slurm = cfg.orchestration.slurm
+    assert slurm.host == "leonardo"
+    # kept verbatim: $SCRATCH must expand on the remote shell, never locally
+    assert slurm.remote_root == "$SCRATCH/traincraft-runs"
+
+
 def test_missing_profile_raises_with_available_listed(clusters_dir):
     (clusters_dir / "leonardo.toml").write_text(_LEONARDO)
     with pytest.raises(FileNotFoundError, match="lumi.*leonardo"):
