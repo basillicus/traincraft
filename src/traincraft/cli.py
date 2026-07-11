@@ -186,11 +186,20 @@ def stage(
     name: str = typer.Argument(..., help=f"one of: {', '.join(STAGE_ORDER)}"),
     config: Path = typer.Argument(..., exists=True, readable=True, help="the .toml to use"),
     force: bool = typer.Option(False, "--force", help="recompute even if the artifact exists"),
+    shard: str = typer.Option(
+        None, "--shard", metavar="I:N",
+        help="label only: this task labels the I-th of N frame shards",
+    ),
+    merge_shards: bool = typer.Option(
+        False, "--merge-shards", help="label only: assemble shard results into the artifact"
+    ),
 ) -> None:
     """Run one pipeline stage standalone; upstream artifacts come from disk.
 
     This is what the Slurm executor dispatches as separate jobs — and how you
-    train or validate against artifacts you already have.
+    train or validate against artifacts you already have. Sharded labeling
+    ([cyan]--shard I:N[/] per task, then one [cyan]--merge-shards[/]) is what
+    a `shards = N` label stage renders as a job array.
 
     [b]Example — train on an existing dataset[/]
 
@@ -198,8 +207,16 @@ def stage(
       [cyan]pixi run -e mace traincraft stage train my_run.toml[/]
     """
     _setup_logging()
+    parsed_shard = None
+    if shard is not None:
+        try:
+            i, n = (int(x) for x in shard.split(":"))
+            parsed_shard = (i, n)
+        except ValueError:
+            typer.echo(f"--shard must look like 'I:N' (got {shard!r})")
+            raise typer.Exit(code=2) from None
     cfg = load_config(config)
-    frames = run_stage(name, cfg, force=force)
+    frames = run_stage(name, cfg, force=force, shard=parsed_shard, merge_shards=merge_shards)
     typer.echo(f"stage '{name}': {len(frames)} frames")
 
 

@@ -90,6 +90,66 @@ def test_geometry_stage_defaults_to_core_image(tmp_path):
     assert "--nv" not in text  # no GPU on the geometry stage
 
 
+def _sharded_cfg(tmp_path, n=4):
+    cfg = _hpc_cfg(tmp_path)
+    cfg.orchestration.slurm.stages["label"] = SlurmStage(
+        partition="dcgp", nodes=2, ntasks=224, time="06:00:00", shards=n
+    )
+    return cfg
+
+
+def test_sharded_label_renders_array_plus_merge(tmp_path):
+    jobs = submit_slurm(_sharded_cfg(tmp_path), "myconfig.toml", dry_run=True)
+    assert [j.stage for j in jobs] == [
+        "geometry", "sample", "select", "label", "label_merge", "dataset",
+    ]
+    assert [j.depends_on for j in jobs] == [
+        None, "geometry", "sample", "select", "label", "label_merge",
+    ]
+
+    label = (tmp_path / "hpc" / "slurm" / "label.sbatch").read_text()
+    assert "#SBATCH --array=0-3" in label
+    assert "label-%A_%a.out" in label  # per-element logs
+    assert "--shard ${SLURM_ARRAY_TASK_ID}:4" in label
+    # each array task keeps the label stage's full DFT resources + injection
+    assert "#SBATCH --nodes=2" in label and "#SBATCH --ntasks=224" in label
+    assert "export TRAINCRAFT_AIMS_COMMAND=" in label
+
+    merge = (tmp_path / "hpc" / "slurm" / "label-merge.sbatch").read_text()
+    assert "--merge-shards" in merge
+    assert "traincraft-core.sif" in merge  # small assembly job, core image
+    assert "--array" not in merge
+    assert "#SBATCH --nodes=1" in merge
+    assert "TRAINCRAFT_AIMS_COMMAND" not in merge  # merge never runs DFT
+
+
+def test_merge_job_resources_overridable(tmp_path):
+    cfg = _sharded_cfg(tmp_path)
+    cfg.orchestration.slurm.stages["label_merge"] = SlurmStage(
+        partition="serial", time="00:20:00"
+    )
+    submit_slurm(cfg, "myconfig.toml", dry_run=True)
+    merge = (tmp_path / "hpc" / "slurm" / "label-merge.sbatch").read_text()
+    assert "#SBATCH --partition=serial" in merge
+    assert "#SBATCH --time=00:20:00" in merge
+
+
+def test_shards_on_non_label_stage_rejected(tmp_path):
+    import pytest
+
+    cfg = _hpc_cfg(tmp_path)
+    cfg.orchestration.slurm.stages["sample"] = SlurmStage(shards=3)
+    with pytest.raises(ValueError, match="label stage only"):
+        submit_slurm(cfg, "myconfig.toml", dry_run=True)
+
+
+def test_single_shard_renders_like_serial(tmp_path):
+    submit_slurm(_sharded_cfg(tmp_path, n=1), "myconfig.toml", dry_run=True)
+    label = (tmp_path / "hpc" / "slurm" / "label.sbatch").read_text()
+    assert "--array" not in label and "--shard" not in label
+    assert not (tmp_path / "hpc" / "slurm" / "label-merge.sbatch").exists()
+
+
 def _cray_native_cfg(tmp_path):
     """A Cray-style cluster (LUMI): native runtime, cray_shasta, no pmix/containers."""
     return TrainCraftConfig(

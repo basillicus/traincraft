@@ -41,7 +41,7 @@ from ..config import TrainCraftConfig
 from ..core import Workspace
 from ..datasets import Dataset, read_frames, write_frames
 from ..geometry import build_geometries
-from ..labeling import label_frames
+from ..labeling import label_frames, merge_shard_labels
 from ..sampling import run_sampling
 from ..selection import run_funnel
 from ..state import log_event
@@ -187,9 +187,9 @@ def _instrumented(fn):
     stage = fn.__name__.removeprefix("stage_")
 
     @functools.wraps(fn)
-    def wrapper(config, ws, force=False):
+    def wrapper(config, ws, force=False, **kwargs):
         try:
-            return fn(config, ws, force=force)
+            return fn(config, ws, force=force, **kwargs)
         except Exception as exc:
             _emit(ws, stage, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
@@ -269,8 +269,34 @@ def stage_select(config, ws, force=False):
     return selected
 
 
+def label_shard(config, ws, shard: tuple[int, int]):
+    """One labeling shard: label frames ``[i::n]`` into its own journal dir.
+
+    Deliberately *not* instrumented and writing no events, no ``labeled.extxyz``
+    and no ``.key``: N shard tasks run concurrently and ``events.jsonl`` has a
+    single-writer contract — the shard's ``receipts.jsonl`` is its progress
+    record, and only the merge step publishes the stage artifact.
+    """
+    if config.labeling is None:
+        raise ValueError("--shard needs a [labeling] section")
+    i, n = shard
+    if not 0 <= i < n:
+        raise ValueError(f"shard index {i} out of range for {n} shards")
+    # Round-robin split: DFT cost often trends along the trajectory, so
+    # contiguous chunks would load-balance badly.
+    frames = _latest_upstream(ws, "label")[i::n]
+    job = ws.job("labeled_dft", f"shard_{i:02d}")
+    logger.info("labeling shard %d/%d: %d frames -> %s", i, n, len(frames), job.dir)
+    return label_frames(
+        frames,
+        config.labeling.calculator,
+        out_dir=job.dir,
+        on_error=config.labeling.on_error,
+    )
+
+
 @_instrumented
-def stage_label(config, ws, force=False):
+def stage_label(config, ws, force=False, merge_shards=False):
     if config.labeling is None:
         return _latest_upstream(ws, "label")
     out = _artifact_path(ws, "label")
@@ -283,15 +309,20 @@ def stage_label(config, ws, force=False):
     frames = _latest_upstream(ws, "label")
     _emit(ws, "label", "start", n_in=len(frames))
     t0 = time.perf_counter()
-    labeled = label_frames(
-        frames,
-        config.labeling.calculator,
-        out_dir=job.dir,
-        on_error=config.labeling.on_error,
-    )
+    if merge_shards:
+        labeled, manifest = merge_shard_labels(
+            frames, config.labeling.calculator, out_dir=job.dir
+        )
+    else:
+        labeled = label_frames(
+            frames,
+            config.labeling.calculator,
+            out_dir=job.dir,
+            on_error=config.labeling.on_error,
+        )
+        manifest = json.loads((job.dir / "manifest.json").read_text())
     write_frames(out, labeled)
     _write_key(out, key)
-    manifest = json.loads((job.dir / "manifest.json").read_text())
     _emit(ws, "label", "done", n_frames=len(labeled), n_failed=manifest["n_failed"],
           n_reused=manifest["n_reused"],
           wall_seconds=round(time.perf_counter() - t0, 2), artifact=str(out))
@@ -401,11 +432,32 @@ _DISPATCH = {
 }
 
 
-def run_stage(name: str, config, ws=None, *, force=False):
-    """Run a single named stage (seeding RNG so standalone runs are reproducible)."""
+def run_stage(
+    name: str,
+    config,
+    ws=None,
+    *,
+    force=False,
+    shard: tuple[int, int] | None = None,
+    merge_shards: bool = False,
+):
+    """Run a single named stage (seeding RNG so standalone runs are reproducible).
+
+    ``shard=(i, n)`` labels the i-th of n frame shards into its own journal dir;
+    ``merge_shards`` assembles those shards into the stage artifact. Both apply
+    to the ``label`` stage only.
+    """
     if name not in _DISPATCH:
         raise ValueError(f"unknown stage {name!r}; choose from {STAGE_ORDER}")
+    if (shard is not None or merge_shards) and name != "label":
+        raise ValueError("--shard/--merge-shards apply to the 'label' stage only")
+    if shard is not None and merge_shards:
+        raise ValueError("--shard and --merge-shards are mutually exclusive")
     ws = ws or workspace_for(config)
     if config.run.seed is not None:
         np.random.seed(config.run.seed)
+    if shard is not None:
+        return label_shard(config, ws, shard)
+    if merge_shards:
+        return stage_label(config, ws, force=force, merge_shards=True)
     return _DISPATCH[name](config, ws, force=force)

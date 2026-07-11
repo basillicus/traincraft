@@ -905,6 +905,10 @@ class SlurmStage(TCModel):
     extra_sbatch: list[str] = Field(default_factory=list)  # raw extra "#SBATCH ..." lines
     pre_commands: list[str] = Field(default_factory=list)  # shell lines before the exec
     env: dict[str, str] = Field(default_factory=dict)  # extra exports for this stage
+    # label stage only: split labeling into a Slurm job array of N shard tasks
+    # (each with THIS stage's resources) plus a small merge job. Execution-only
+    # config: changing it never invalidates the label stage's cache key.
+    shards: int | None = Field(default=None, ge=1)
 
 
 class SlurmConfig(TCModel):

@@ -90,24 +90,29 @@ def _dft_command(binary: str, image: str, slurm, runtime: str, mpi: str) -> str:
     return f"{prefix} apptainer exec{_bind_flags(slurm.binds)} {slurm.sif_dir}/{image} {binary}"
 
 
-def _stage_exec(stage, image, runtime, gpus, slurm, config_path) -> str:
+def _stage_exec(stage, image, runtime, gpus, slurm, config_path, extra_args="") -> str:
     """The line that runs ``traincraft stage`` — wrapped in our image or bare."""
-    inner = f"traincraft stage {stage} {config_path}"
+    inner = f"traincraft stage {stage} {config_path}{extra_args}"
     if runtime == "native":
         return inner
     nv = " --nv" if gpus else ""
     return f"apptainer exec{nv}{_bind_flags(slurm.binds)} {slurm.sif_dir}/{image} {inner}"
 
 
-def _sbatch_header(stage, st, slurm, run_name, run_root: str) -> list[str]:
+def _sbatch_header(
+    stage, st, slurm, run_name, run_root: str, array: int | None = None
+) -> list[str]:
+    log = "%A_%a" if array else "%j"  # array tasks get per-element logs
     lines = [
         "#!/bin/bash",
         f"#SBATCH --job-name={run_name}-{stage}",
-        f"#SBATCH --output={run_root}/slurm/{stage}-%j.out",
-        f"#SBATCH --error={run_root}/slurm/{stage}-%j.err",
+        f"#SBATCH --output={run_root}/slurm/{stage}-{log}.out",
+        f"#SBATCH --error={run_root}/slurm/{stage}-{log}.err",
         f"#SBATCH --nodes={st.nodes}",
         f"#SBATCH --time={st.time}",
     ]
+    if array:
+        lines.append(f"#SBATCH --array=0-{array - 1}")
     if slurm.account:
         lines.append(f"#SBATCH --account={slurm.account}")
     if st.partition:
@@ -134,19 +139,27 @@ def render_sbatch(
     config_path: str,
     *,
     run_root: str | None = None,
+    job_key: str | None = None,
+    array: int | None = None,
+    extra_args: str = "",
 ) -> str:
     """Render one stage's sbatch script.
 
     ``run_root`` is the run directory *as seen by the job* — the remote run
-    dir in SSH mode. Defaults to the local workspace root.
+    dir in SSH mode; defaults to the local workspace root. ``job_key`` names
+    the job and selects its ``stages.<key>`` overrides when it differs from
+    the executed stage (the label merge job runs ``stage label`` under the
+    key ``label_merge``). ``array`` renders a job array of that many tasks;
+    ``extra_args`` is appended to the ``traincraft stage`` line.
     """
     from ..config.models import SlurmStage
 
     run_root = run_root or str(ws.root)
+    job_key = job_key or stage
     slurm = config.orchestration.slurm
-    st = slurm.stages.get(stage, SlurmStage())
-    image = st.image or _DEFAULT_IMAGE[stage]
-    gpus = st.gpus if st.gpus is not None else _DEFAULT_GPUS.get(stage)
+    st = slurm.stages.get(job_key, SlurmStage())
+    image = st.image or _DEFAULT_IMAGE.get(job_key) or _DEFAULT_IMAGE[stage]
+    gpus = st.gpus if st.gpus is not None else _DEFAULT_GPUS.get(job_key)
     runtime = st.runtime or slurm.runtime
     mpi = st.mpi or slurm.mpi
     binds = _bind_flags(slurm.binds)
@@ -158,7 +171,8 @@ def render_sbatch(
     body += [f'export {k}="{v}"' for k, v in slurm.env.items()]
     body += [f'export {k}="{v}"' for k, v in st.env.items()]
 
-    if stage == "label":
+    # The merge job assembles shard journals and never runs a DFT binary.
+    if stage == "label" and "--merge-shards" not in extra_args:
         if slurm.aims_command:
             aims = slurm.aims_command.format(binds=binds, sif_dir=slurm.sif_dir, mpi=mpi)
         else:
@@ -170,10 +184,10 @@ def render_sbatch(
         body.append(f'export TRAINCRAFT_AIMS_COMMAND="{aims}"')
         body.append(f'export TRAINCRAFT_PW_COMMAND="{pw}"')
 
-    exec_line = _stage_exec(stage, image, runtime, gpus, slurm, config_path)
+    exec_line = _stage_exec(stage, image, runtime, gpus, slurm, config_path, extra_args)
     body += ["", exec_line, ""]
 
-    header = _sbatch_header(stage, st, slurm, config.run.name, run_root)
+    header = _sbatch_header(job_key, st, slurm, config.run.name, run_root, array=array)
     return "\n".join(header + body) + "\n"
 
 
@@ -192,16 +206,36 @@ def render(
     if config.orchestration is None or config.orchestration.slurm is None:
         raise ValueError("slurm executor needs an [orchestration.slurm] section")
     ws = ws or workspace_for(config)
+    slurm = config.orchestration.slurm
+    for name, st in slurm.stages.items():
+        if st.shards and st.shards > 1 and name != "label":
+            raise ValueError(f"'shards' applies to the label stage only, not {name!r}")
     slurm_dir = ws.subdir("slurm")
 
     jobs: list[StageJob] = []
     prev: str | None = None
-    for stage in enabled_stages(config):
-        text = render_sbatch(stage, config, ws, config_path, run_root=run_root)
-        path = slurm_dir / f"{stage}.sbatch"
+
+    def add(stage: str, filename: str, **render_kw) -> None:
+        nonlocal prev
+        text = render_sbatch(stage, config, ws, config_path, run_root=run_root, **render_kw)
+        path = slurm_dir / filename
         path.write_text(text)
-        jobs.append(StageJob(stage=stage, script=path, depends_on=prev))
-        prev = stage
+        key = render_kw.get("job_key", stage)
+        jobs.append(StageJob(stage=key, script=path, depends_on=prev))
+        prev = key
+
+    label_st = slurm.stages.get("label")
+    shards = label_st.shards if label_st else None
+    for stage in enabled_stages(config):
+        if stage == "label" and shards and shards > 1:
+            # A job array of shard tasks (afterok on the array id waits for
+            # every element), then a small merge job publishing the artifact.
+            add("label", "label.sbatch", array=shards,
+                extra_args=f" --shard ${{SLURM_ARRAY_TASK_ID}}:{shards}")
+            add("label", "label-merge.sbatch", job_key="label_merge",
+                extra_args=" --merge-shards")
+        else:
+            add(stage, f"{stage}.sbatch")
     return jobs
 
 
@@ -234,7 +268,11 @@ def _sbatch_chain(
         out = transport.run(cmd)
         job.job_id = prev_id = _parse_job_id(out.stdout)
         logger.info("submitted %s as job %s (after %s)", job.stage, job.job_id, job.depends_on)
-        log_event(ws.root, job.stage, "submitted", job_id=job.job_id, host=slurm.host)
+        # The merge job is bookkeeping for the label stage — attribute its
+        # submission there so status never shows a phantom "label_merge" stage.
+        stage = "label" if job.stage == "label_merge" else job.stage
+        extra = {"role": "merge"} if job.stage == "label_merge" else {}
+        log_event(ws.root, stage, "submitted", job_id=job.job_id, host=slurm.host, **extra)
 
 
 def submit(
