@@ -231,6 +231,49 @@ def submit(
         dep = f" after {job.depends_on}" if job.depends_on else ""
         jid = f" (job {job.job_id})" if job.job_id else ""
         typer.echo(f"  {job.stage}{dep}: {job.script}{jid}")
+    if not dry_run and cfg.orchestration.slurm.host:
+        typer.echo(f"follow it with: traincraft watch {config}")
+
+
+_WATCH_EXIT = {"completed": 0, "failed": 1, "in-progress": 3}
+
+
+@app.command(rich_help_panel=_RUN)
+def watch(
+    target: Path = typer.Argument(
+        ..., exists=True, help="the submitted .toml, or the run directory itself"
+    ),
+    interval: float = typer.Option(60.0, "--interval", help="seconds between polls"),
+    once: bool = typer.Option(False, "--once", help="one pass: refresh state, then exit"),
+) -> None:
+    """Follow a submitted Slurm run until it finishes (Ctrl-C is safe).
+
+    Polls the scheduler (over ssh when the cluster profile has a [cyan]host[/]),
+    pulls the run's remote events + labeling receipts into the local run dir,
+    and records queue-level deaths (OOM, timeout, cancel) that the stage
+    process itself never got to log. Re-entrant: run it again any time.
+
+    Exit code: 0 completed, 1 failed, 3 still in progress (with --once).
+
+    [b]Example[/]
+
+    \b
+      [cyan]traincraft watch my_run.toml --interval 120[/]
+    """
+    from .orchestration.watch import watch as watch_run
+
+    _setup_logging()
+    if target.is_dir():
+        run_dir = target
+    else:
+        cfg = load_config(target)
+        run_dir = Path(cfg.run.outdir) / cfg.run.name
+    try:
+        outcome = watch_run(run_dir, interval=interval, once=once, echo=_console.print)
+    except ValueError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=1) from exc
+    raise typer.Exit(code=_WATCH_EXIT.get(outcome, 1))
 
 
 # --- 3 · inspect ---------------------------------------------------------------
