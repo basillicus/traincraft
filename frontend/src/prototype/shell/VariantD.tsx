@@ -46,6 +46,8 @@ const DEFAULT: Widget[] = [
 export function VariantD({ empty }: { empty: boolean }) {
   const [widgets, setWidgets] = useState<Widget[]>(DEFAULT)
   const [editing, setEditing] = useState(false)
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [addOpen, setAddOpen] = useState(false)
   const [maximized, setMaximized] = useState<ModuleId | null>(null)
   const [params] = useSearchParams()
   const [selectedWidget, setSelectedWidget] = useState<ModuleId>('workflow')
@@ -137,8 +139,18 @@ export function VariantD({ empty }: { empty: boolean }) {
 
   return (
     <div className="pd-shell">
-      <aside className="pd-left">
-        <div className="pa-logo" style={{ margin: '2px 0 6px' }}>TC</div>
+      {!leftOpen && (
+        <aside className="pd-left-collapsed">
+          <div className="pa-logo">TC</div>
+          <button className="pa-ghost" title="expand panel" onClick={() => setLeftOpen(true)}>»</button>
+        </aside>
+      )}
+      <aside className="pd-left" style={leftOpen ? undefined : { display: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <div className="pa-logo" style={{ margin: '2px 0 6px' }}>TC</div>
+          <span style={{ flex: 1 }} />
+          <button className="pa-ghost" title="collapse panel" onClick={() => setLeftOpen(false)}>«</button>
+        </div>
         <label className="pd-label">project</label>
         <select className="pd-project" value={project} onChange={(e) => setProject(e.target.value)}>
           {PROJECTS.map((p) => (
@@ -179,6 +191,24 @@ export function VariantD({ empty }: { empty: boolean }) {
           <span className="hint">{project}</span>
           <span style={{ flex: 1 }} />
           {!maximized && (
+            <div className="pd-add-wrap">
+              <button className={`pc-edit ${addOpen ? 'active' : ''}`} onClick={() => setAddOpen(!addOpen)}>
+                + widget
+              </button>
+              {addOpen && (
+                <div className="pb-menu">
+                  {missing.length === 0 && <span className="hint" style={{ padding: 8 }}>all widgets are on the board</span>}
+                  {missing.map((m) => (
+                    <button key={m.id} onClick={() => { add(m.id); setAddOpen(false) }}>
+                      <span className="pb-glyph">{m.glyph}</span> {m.label}
+                      <span className="hint"> — {m.blurb}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {!maximized && (
             <button className={`pc-edit ${editing ? 'active' : ''}`} onClick={() => setEditing(!editing)}>
               {editing ? '✓ done' : '✎ edit layout'}
             </button>
@@ -187,17 +217,6 @@ export function VariantD({ empty }: { empty: boolean }) {
             ⛭ config.toml
           </button>
         </header>
-
-        {editing && missing.length > 0 && !maximized && (
-          <div className="pc-palette">
-            add widget:
-            {missing.map((m) => (
-              <button key={m.id} className="pt-chip" onClick={() => add(m.id)}>
-                {m.glyph} {m.label}
-              </button>
-            ))}
-          </div>
-        )}
 
         <main className={maximized ? 'pd-maxarea' : 'pc-grid pd-grid'}>{shown.map(renderWidget)}</main>
       </div>

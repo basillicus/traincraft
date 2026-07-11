@@ -8,6 +8,8 @@
   --code-bg: #f4f4f5;
   /* laser teal — TrainCraft's accent (Raman/spectroscopy world), not template blue */
   --accent: #0b7a63;
+  /* text color that stays legible ON the accent (dark teal needs white…) */
+  --accent-contrast: #ffffff;
 
   --ok: #16a34a;
   --ok-bg: #dcfce7;
@@ -40,6 +42,8 @@
     --border: #2e2e35;
     --code-bg: #26262c;
     --accent: #2dd4a7;
+    /* …but bright teal needs near-black text */
+    --accent-contrast: #062b21;
 
     --ok: #4ade80;
     --ok-bg: #14321f;

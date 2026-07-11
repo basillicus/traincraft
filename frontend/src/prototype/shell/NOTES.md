@@ -33,3 +33,20 @@ the Config editor really validates against `/api/config/validate`.
 
 Real-build note: format/comment-preserving TOML round-trip should go through
 `tomlkit` server-side, not a JS TOML library.
+
+## Round 2 (David, 2026-07-11)
+
+- Widgets fully customizable: add / remove / resize / **drag to position**. The
+  prototype fakes add (top-bar `+ widget` menu), remove and wide/narrow; the real
+  build uses **react-grid-layout** (drag + resize + persisted layout).
+- Side panels **collapsible and resizable** — prototype has collapse buttons and
+  native CSS resize grips; real build uses **react-resizable-panels** drag handles.
+- Contrast fix: `--accent-contrast` token — white on deep teal (light mode),
+  near-black on bright teal (dark mode). No more white-on-green.
+- **3D geometry viewer**: one 3D stack for the whole app — chemiscope's structure
+  viewer (3Dmol.js under the hood), which we ship anyway.
+- **Chemiscope is not a separate widget**: it *is* the Dataset widget (property map ↔
+  structure viewer). Geometry widget = structure viewer + generation controls.
+- **No tab bars inside widgets** — too convoluted. Where a widget genuinely has two
+  faces (dataset: map | table), use a small segmented view-mode toggle, one level
+  deep, state remembered per widget.
