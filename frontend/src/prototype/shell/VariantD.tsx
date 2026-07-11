@@ -7,6 +7,8 @@
 
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { GridLayout, useContainerWidth, type Layout } from 'react-grid-layout'
+import 'react-grid-layout/css/styles.css'
 import { MODULES, moduleDef, type ModuleId } from './mock'
 import { ModuleContent } from './ModuleContent'
 import { SAMPLE_TOML } from './mock'
@@ -30,21 +32,18 @@ const WIDGET_SECTION: Partial<Record<ModuleId, Section>> = {
   jobs: 'run',
 }
 
-interface Widget {
-  id: ModuleId
-  wide: boolean
-}
-
-const DEFAULT: Widget[] = [
-  { id: 'workflow', wide: true },
-  { id: 'jobs', wide: true },
-  { id: 'training', wide: false },
-  { id: 'geometry', wide: false },
-  { id: 'dataset', wide: false },
+// real drag/resize via react-grid-layout: x/y/w/h in grid units (12 cols)
+const DEFAULT_LAYOUT: Layout = [
+  { i: 'workflow', x: 0, y: 0, w: 12, h: 4, minW: 4, minH: 3 },
+  { i: 'jobs', x: 0, y: 4, w: 12, h: 3, minW: 4, minH: 2 },
+  { i: 'training', x: 0, y: 7, w: 6, h: 4, minW: 3, minH: 3 },
+  { i: 'geometry', x: 6, y: 7, w: 6, h: 4, minW: 3, minH: 3 },
+  { i: 'dataset', x: 0, y: 11, w: 6, h: 4, minW: 3, minH: 2 },
 ]
 
 export function VariantD({ empty }: { empty: boolean }) {
-  const [widgets, setWidgets] = useState<Widget[]>(DEFAULT)
+  const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT)
+  const { width, containerRef, mounted } = useContainerWidth()
   const [editing, setEditing] = useState(false)
   const [leftOpen, setLeftOpen] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
@@ -81,48 +80,42 @@ export function VariantD({ empty }: { empty: boolean }) {
     }
   }
 
-  const remove = (id: ModuleId) => setWidgets(widgets.filter((w) => w.id !== id))
-  const add = (id: ModuleId) => setWidgets([...widgets, { id, wide: false }])
-  const resize = (id: ModuleId) =>
-    setWidgets(widgets.map((w) => (w.id === id ? { ...w, wide: !w.wide } : w)))
-  const missing = MODULES.filter((m) => m.id !== 'config' && !widgets.some((w) => w.id === m.id))
-  const shown = maximized ? widgets.filter((w) => w.id === maximized) : widgets
+  const widgets = layout.map((l) => l.i as ModuleId)
+  const remove = (id: ModuleId) => setLayout(layout.filter((l) => l.i !== id))
+  const add = (id: ModuleId) =>
+    setLayout([...layout, { i: id, x: 0, y: 1000, w: 6, h: 4, minW: 3, minH: 2 }])
+  const missing = MODULES.filter((m) => m.id !== 'config' && !widgets.includes(m.id))
 
-  const renderWidget = (w: Widget) => (
+  const renderWidget = (id: ModuleId) => (
     <section
-      key={w.id}
-      className={`pc-widget ${w.wide || maximized ? 'wide' : ''} ${maximized ? 'pd-max' : ''} ${
-        selectedWidget === w.id ? 'pd-selected' : ''
+      className={`pc-widget pd-cell ${maximized ? 'pd-max' : ''} ${
+        selectedWidget === id ? 'pd-selected' : ''
       }`}
       onClick={() => {
-        setSelectedWidget(w.id)
-        if (w.id !== 'workflow') setSelectedNode(null)
+        setSelectedWidget(id)
+        if (id !== 'workflow') setSelectedNode(null)
       }}
     >
       <header className="pc-widget-head">
-        <span className="pb-glyph">{moduleDef(w.id).glyph}</span>
-        <strong>{moduleDef(w.id).label}</strong>
+        <span className="pb-glyph">{moduleDef(id).glyph}</span>
+        <strong>{moduleDef(id).label}</strong>
         <span style={{ flex: 1 }} />
-        {editing && !maximized ? (
-          <>
-            <button className="pa-ghost" onClick={() => resize(w.id)}>{w.wide ? '⇤' : '⇥'}</button>
-            <button className="pa-ghost" onClick={() => remove(w.id)}>×</button>
-          </>
-        ) : (
-          <button
-            className="pa-ghost"
-            title={maximized ? 'restore grid' : 'maximize in place'}
-            onClick={(e) => {
-              e.stopPropagation()
-              setMaximized(maximized === w.id ? null : w.id)
-            }}
-          >
-            {maximized === w.id ? '⤡' : '⤢'}
-          </button>
+        {editing && !maximized && (
+          <button className="pa-ghost" onClick={() => remove(id)}>×</button>
         )}
+        <button
+          className="pa-ghost"
+          title={maximized ? 'restore grid' : 'maximize in place'}
+          onClick={(e) => {
+            e.stopPropagation()
+            setMaximized(maximized === id ? null : id)
+          }}
+        >
+          {maximized === id ? '⤡' : '⤢'}
+        </button>
       </header>
       <div className="pc-widget-body">
-        {w.id === 'workflow' ? (
+        {id === 'workflow' ? (
           <LinkedWorkflow
             empty={empty}
             selected={selectedNode}
@@ -131,7 +124,7 @@ export function VariantD({ empty }: { empty: boolean }) {
             onTemperature={setTemperature}
           />
         ) : (
-          <ModuleContent id={w.id} empty={empty} />
+          <ModuleContent id={id} empty={empty} />
         )}
       </div>
     </section>
@@ -218,7 +211,25 @@ export function VariantD({ empty }: { empty: boolean }) {
           </button>
         </header>
 
-        <main className={maximized ? 'pd-maxarea' : 'pc-grid pd-grid'}>{shown.map(renderWidget)}</main>
+        {maximized ? (
+          <main className="pd-maxarea">{renderWidget(maximized)}</main>
+        ) : (
+          <main className="pd-gridwrap" ref={containerRef}>
+            {mounted && (
+              <GridLayout
+                width={width}
+                layout={layout}
+                gridConfig={{ cols: 12, rowHeight: 72, margin: [14, 14] }}
+                dragConfig={{ handle: '.pc-widget-head', cancel: 'button, input, select' }}
+                onLayoutChange={setLayout}
+              >
+                {widgets.map((id) => (
+                  <div key={id}>{renderWidget(id)}</div>
+                ))}
+              </GridLayout>
+            )}
+          </main>
+        )}
       </div>
 
       {configOpen && (

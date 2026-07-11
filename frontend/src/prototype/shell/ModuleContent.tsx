@@ -89,20 +89,38 @@ function WorkflowCanvas({ empty }: { empty: boolean }) {
 
 /* ---------- geometry: fake structure viewer ---------- */
 
+// The same structure population at different pipeline stages — a data-stage
+// selector, not tabs: same viewer, different slice of the run.
+const GEO_STAGES = [
+  { id: 'seeds', count: 4, note: 'from [geometry]' },
+  { id: 'candidates', count: 96, note: 'sampled @ 300 K' },
+  { id: 'selected', count: 24, note: 'FPS-selected' },
+  { id: 'labeled', count: 21, note: '2 failed, 1 pending' },
+] as const
+
 function GeometryStudio({ empty }: { empty: boolean }) {
+  const [stage, setStage] = useState<(typeof GEO_STAGES)[number]['id']>('seeds')
   if (empty)
     return <EmptyState headline="No structures yet." action="Generate from SMILES / CIF" />
+  const info = GEO_STAGES.find((s) => s.id === stage)!
+  const jitter = GEO_STAGES.findIndex((s) => s.id === stage) * 5
   const atoms = Array.from({ length: 26 }, (_, i) => ({
-    cx: 60 + (i % 6) * 52 + (Math.floor(i / 6) % 2) * 26,
-    cy: 40 + Math.floor(i / 6) * 46,
+    cx: 60 + (i % 6) * 52 + (Math.floor(i / 6) % 2) * 26 + ((i * jitter) % 11) - 5,
+    cy: 40 + Math.floor(i / 6) * 46 + ((i * jitter * 3) % 9) - 4,
     r: i % 3 === 0 ? 11 : 7,
   }))
   return (
     <div className="pt-fill">
       <div className="pt-toolbar">
-        <span className="pt-chip">water-64 · 192 atoms</span>
-        <span className="pt-chip">supercell 4×4×4</span>
-        <span className="pt-chip">rattle σ=0.05</span>
+        <span className="pt-seg">
+          {GEO_STAGES.map((s) => (
+            <button key={s.id} className={stage === s.id ? 'active' : ''} onClick={() => setStage(s.id)}>
+              {s.id}
+            </button>
+          ))}
+        </span>
+        <span className="pt-chip">{info.count} structures</span>
+        <span className="pt-chip">{info.note}</span>
       </div>
       <svg viewBox="0 0 400 230" className="pt-canvas">
         {atoms.map((a, i) => (

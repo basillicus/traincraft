@@ -50,3 +50,17 @@ Real-build note: format/comment-preserving TOML round-trip should go through
 - **No tab bars inside widgets** — too convoluted. Where a widget genuinely has two
   faces (dataset: map | table), use a small segmented view-mode toggle, one level
   deep, state remembered per widget.
+
+## Round 3 (David, 2026-07-11)
+
+- Grid now uses **react-grid-layout v2** for real: drag widgets by their header to
+  any position, resize from the corner handle, add via `+ widget`. Works with
+  React 19. This is the library the production shell keeps.
+- Geometry widget gained a **data-stage selector** (seeds | candidates | selected |
+  labeled) — same viewer, different slice of the pipeline; the agreed alternative
+  to in-widget tabs.
+- Widget roadmap (each widget evolves independently once the shell is real):
+  workflow nodes show live stage state + submission target; geometry gets atom
+  selection → agent-mediated edits (constraints, substitutions), later sketch
+  annotations (circles/arrows + natural language) resolved against projected atom
+  positions.
