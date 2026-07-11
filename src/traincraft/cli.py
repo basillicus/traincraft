@@ -52,6 +52,7 @@ _console = Console()
 _STATUS_STYLE = {
     "completed": "green",
     "running": "yellow",
+    "queued": "magenta",
     "failed": "bold red",
     "partial": "cyan",
     "empty": "dim",
@@ -60,6 +61,7 @@ _STAGE_STYLE = {
     "done": "green",
     "cached": "dim green",
     "running": "yellow",
+    "queued": "magenta",
     "failed": "bold red",
     "pending": "dim",
 }

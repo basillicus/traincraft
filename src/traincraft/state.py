@@ -31,7 +31,13 @@ logger = logging.getLogger(__name__)
 EVENTS_NAME = "events.jsonl"
 INDEX_NAME = "index.db"
 
-_STAGE_STATE = {"start": "running", "done": "done", "skipped": "cached", "failed": "failed"}
+_STAGE_STATE = {
+    "submitted": "queued",  # handed to a scheduler; job_id in the event data
+    "start": "running",
+    "done": "done",
+    "skipped": "cached",
+    "failed": "failed",
+}
 
 
 def log_event(run_dir: str | Path, stage: str, event: str, **data) -> None:
@@ -72,21 +78,28 @@ def _label_progress(run_dir: Path, since_ts: str | None) -> dict | None:
     """Live per-frame counts for a running label stage, from receipts.jsonl."""
     from .labeling import RECEIPTS_NAME  # local import: avoid cycle at module load
 
-    receipts = run_dir / "labeled_dft" / RECEIPTS_NAME
-    if not receipts.exists():
-        return None
-    n_ok = n_failed = 0
-    for line in receipts.read_text().splitlines():
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
+    label_dir = run_dir / "labeled_dft"
+    # Serial labeling appends to one receipts file; sharded labeling to one per
+    # shard dir (bounded by worker count, never per frame).
+    paths = [label_dir / RECEIPTS_NAME, *sorted(label_dir.glob(f"shard_*/{RECEIPTS_NAME}"))]
+    n_ok = n_failed = seen = 0
+    for path in paths:
+        if not path.exists():
             continue
-        if since_ts and rec.get("ts", "") < since_ts:
-            continue  # receipts from an earlier attempt
-        if rec.get("status") == "ok":
-            n_ok += 1
-        elif rec.get("status") == "failed":
-            n_failed += 1
+        seen += 1
+        for line in path.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if since_ts and rec.get("ts", "") < since_ts:
+                continue  # receipts from an earlier attempt
+            if rec.get("status") == "ok":
+                n_ok += 1
+            elif rec.get("status") == "failed":
+                n_failed += 1
+    if not seen:
+        return None
     return {"n_done": n_ok, "n_failed": n_failed}
 
 
@@ -94,9 +107,10 @@ def run_status(run_dir: str | Path) -> dict:
     """Fold a run's event log into its current status.
 
     Returns ``{"name", "status", "engine", "planned", "stages": {stage: {...}},
-    "started", "updated"}`` where ``status`` is one of ``empty | running |
-    failed | completed | partial`` (partial: some stages done, plan unknown or
-    unfinished, nothing currently running).
+    "started", "updated"}`` where ``status`` is one of ``empty | queued |
+    running | failed | completed | partial`` (queued: submitted to a scheduler,
+    nothing running yet; partial: some stages done, plan unknown or unfinished,
+    nothing currently running).
     """
     run_dir = Path(run_dir)
     events = read_events(run_dir)
@@ -115,15 +129,19 @@ def run_status(run_dir: str | Path) -> dict:
             engine = data.get("engine", engine)
             planned = data.get("stages", planned)
             continue
-        if ev == "start":
-            stages[name] = {"state": "running", "started": ts, **data}
-        elif ev in _STAGE_STATE:
+        if ev in _STAGE_STATE:
+            # Accumulate, never replace: a "start" must not drop the job_id
+            # recorded by an earlier "submitted" event.
             st = stages.setdefault(name, {})
             st.update(data)
             st["state"] = _STAGE_STATE[ev]
+            if ev == "start":
+                st["started"] = ts
 
+    # Sharded labeling emits no "start" until the merge job, so live progress
+    # is also relevant while the stage is only queued (shards may be running).
     label = stages.get("label")
-    if label is not None and label["state"] == "running":
+    if label is not None and label["state"] in ("queued", "running"):
         progress = _label_progress(run_dir, label.get("started"))
         if progress is not None:
             label["progress"] = progress
@@ -135,6 +153,8 @@ def run_status(run_dir: str | Path) -> dict:
         status = "failed"
     elif "running" in states:
         status = "running"
+    elif "queued" in states:
+        status = "queued"
     elif planned and all(
         stages.get(p, {}).get("state") in ("done", "cached") for p in planned
     ):
