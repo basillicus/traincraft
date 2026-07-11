@@ -6,7 +6,8 @@
   --bg-raised: #fafafa;
   --border: #e4e4e7;
   --code-bg: #f4f4f5;
-  --accent: #2563eb;
+  /* laser teal — TrainCraft's accent (Raman/spectroscopy world), not template blue */
+  --accent: #0b7a63;
 
   --ok: #16a34a;
   --ok-bg: #dcfce7;
@@ -38,7 +39,7 @@
     --bg-raised: #1f1f24;
     --border: #2e2e35;
     --code-bg: #26262c;
-    --accent: #60a5fa;
+    --accent: #2dd4a7;
 
     --ok: #4ade80;
     --ok-bg: #14321f;
@@ -58,7 +59,9 @@ body {
 }
 
 h1 {
-  font-size: 24px;
+  font-family: var(--mono);
+  font-size: 22px;
+  letter-spacing: -0.02em;
   color: var(--text-h);
   font-weight: 600;
   margin: 0 0 16px;
@@ -96,9 +99,10 @@ code {
 }
 
 .brand {
+  font-family: var(--mono);
   font-weight: 700;
   color: var(--text-h);
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .topbar nav a {

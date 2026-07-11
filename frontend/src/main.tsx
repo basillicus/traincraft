@@ -6,6 +6,7 @@ import './index.css'
 import App from './App.tsx'
 import RunsPage from './pages/RunsPage.tsx'
 import RunDetailPage from './pages/RunDetailPage.tsx'
+import ShellPrototypePage from './prototype/shell/ShellPrototypePage.tsx'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,6 +23,8 @@ const router = createBrowserRouter([
       { path: 'runs/:name', element: <RunDetailPage /> },
     ],
   },
+  // PROTOTYPE — workbench shell variants; delete when the design is decided
+  { path: '/prototype/shell', element: <ShellPrototypePage /> },
 ])
 
 createRoot(document.getElementById('root')!).render(
