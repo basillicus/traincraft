@@ -7,13 +7,14 @@ import { PrototypeSwitcher } from '../PrototypeSwitcher'
 import { VariantA, NAME_A } from './VariantA'
 import { VariantB, NAME_B } from './VariantB'
 import { VariantC, NAME_C } from './VariantC'
+import { VariantD, NAME_D } from './VariantD'
 import './prototype.css'
 
-const NAMES: Record<string, string> = { A: NAME_A, B: NAME_B, C: NAME_C }
+const NAMES: Record<string, string> = { A: NAME_A, B: NAME_B, C: NAME_C, D: NAME_D }
 
 export default function ShellPrototypePage() {
   const [params] = useSearchParams()
-  const variant = params.get('variant') ?? 'A'
+  const variant = params.get('variant') ?? 'D'
   const empty = params.get('empty') === '1'
 
   return (
@@ -21,7 +22,8 @@ export default function ShellPrototypePage() {
       {variant === 'A' && <VariantA empty={empty} />}
       {variant === 'B' && <VariantB empty={empty} />}
       {variant === 'C' && <VariantC empty={empty} />}
-      <PrototypeSwitcher variants={['A', 'B', 'C']} names={NAMES} />
+      {variant === 'D' && <VariantD empty={empty} />}
+      <PrototypeSwitcher variants={['A', 'B', 'C', 'D']} names={NAMES} />
     </>
   )
 }

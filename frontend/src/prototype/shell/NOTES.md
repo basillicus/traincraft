@@ -16,7 +16,20 @@ All variants share module content (`ModuleContent.tsx`): mock node canvas, geome
 viewer, dataset table, loss sparklines; the Jobs table hits the real `/api/runs` and
 the Config editor really validates against `/api/config/validate`.
 
-## Verdict
+## Verdict (David, 2026-07-11) — a mix, assembled as variant D
 
-_(pending — fill in the winning variant, or the mix, then fold it into the real app
-and delete this directory)_
+- **Base: C's widget grid**, but maximize expands the widget *in place* to fill the
+  whole grid area — no floating modal.
+- **From B: the dedicated config.toml button** — always accessible, hide/show at
+  will, with Validate; the user can edit the TOML directly in the frontend.
+- **From A: the left panel**, repurposed to hold (top→bottom) the **project
+  switcher** (switch projects inside the frontend), the **agent chat**, and — maybe —
+  an optional **context block** describing whatever widget/object is selected.
+- **Config ↔ widgets are bidirectionally linked**: selecting an object in a widget
+  (e.g. the sampling node on the canvas) highlights the matching TOML section
+  (toggleable); editing in a widget rewrites that TOML section; editing the TOML
+  updates the widgets. The config file is the single source of truth and can drive
+  the entire app, and vice versa.
+
+Real-build note: format/comment-preserving TOML round-trip should go through
+`tomlkit` server-side, not a JS TOML library.
