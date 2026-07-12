@@ -28,6 +28,16 @@ _MANIFESTS = {
     "train": ("model", "manifest.json"),
 }
 
+# Frame artifacts by *data stage* (the workbench vocabulary), each a point in the
+# funnel: the seeds geometry builds, everything the sampler produced, the subset
+# selection kept, and the DFT-labeled set. Values mirror stages.py's _ARTIFACT.
+_FRAME_STAGES = {
+    "seeds": ("structures", "initial.extxyz"),
+    "candidates": ("candidates", "candidates.extxyz"),
+    "selected": ("selected", "selected.extxyz"),
+    "labeled": ("labeled_dft", "labeled.extxyz"),
+}
+
 
 def _run_dir(outdir: str | Path, name: str) -> Path:
     """Resolve a run name below ``outdir``, refusing path escapes."""
@@ -80,6 +90,113 @@ def get_manifest(outdir: str | Path, name: str, stage: str) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"run {name!r} has no {stage} manifest yet")
     return json.loads(path.read_text())
+
+
+def frame_stages(outdir: str | Path, name: str) -> list[str]:
+    """Which data stages of a run actually have frames on disk, funnel order.
+
+    Lets the workbench light up only the stages the run reached, instead of
+    probing each with a request that 404s.
+    """
+    run_dir = _run_dir(outdir, name)
+    return [s for s, (sub, fname) in _FRAME_STAGES.items() if (run_dir / sub / fname).exists()]
+
+
+def get_frames(outdir: str | Path, name: str, stage: str) -> dict:
+    """One data stage's structures + properties as a chemiscope dataset.
+
+    Returns chemiscope's own JSON (``meta``/``structures``/``properties``) so the
+    workbench viewer, a downloaded file, and chemiscope.org all read the same
+    thing. ``stage`` is one of ``seeds|candidates|selected|labeled``.
+    """
+    if stage not in _FRAME_STAGES:
+        raise FileNotFoundError(
+            f"unknown data stage {stage!r}; choose from {sorted(_FRAME_STAGES)}"
+        )
+    sub, fname = _FRAME_STAGES[stage]
+    path = _run_dir(outdir, name) / sub / fname
+    if not path.exists():
+        raise FileNotFoundError(f"run {name!r} has no {stage} frames yet")
+
+    from ..datasets import read_frames
+
+    frames = read_frames(path)
+    return _to_chemiscope(frames, name=f"{name} · {stage}")
+
+
+def _to_chemiscope(frames: list, name: str) -> dict:
+    """Build a chemiscope dataset dict from a list of ``Structure``.
+
+    Structure-level properties only (chemiscope's ``target: "structure"``): the
+    map plots one point per frame. We always emit ``index`` and ``n_atoms`` so
+    the map has axes even for unlabeled stages, add ``origin``/``source`` as
+    categorical strings, and surface every scalar property shared by *all*
+    frames (plus derived ``energy_per_atom`` and ``fmax``) so labeled data gets
+    energies and force magnitudes without hard-coding a property list.
+    """
+    import numpy as np
+
+    structures = [_structure_entry(s) for s in frames]
+    n = len(frames)
+
+    props: dict[str, dict] = {
+        "index": {"target": "structure", "values": list(range(n))},
+        "n_atoms": {"target": "structure", "values": [len(s.atoms) for s in frames]},
+        "origin": {"target": "structure", "values": [s.provenance.origin for s in frames]},
+    }
+    if n and all(s.provenance.source for s in frames):
+        props["source"] = {"target": "structure", "values": [s.provenance.source for s in frames]}
+
+    # Scalar properties present (and numeric) on every frame, so value arrays are
+    # always full-length — chemiscope rejects ragged ones.
+    shared = set.intersection(*[_scalar_keys(s) for s in frames]) if frames else set()
+    for key in sorted(shared):
+        props[key] = {
+            "target": "structure",
+            "values": [float(s.properties[key]) for s in frames],
+        }
+
+    if "energy" in shared:
+        props["energy_per_atom"] = {
+            "target": "structure",
+            "values": [float(s.properties["energy"]) / max(len(s.atoms), 1) for s in frames],
+            "units": "eV/atom",
+        }
+    if frames and all(s.properties.get("forces") is not None for s in frames):
+        props["fmax"] = {
+            "target": "structure",
+            "values": [float(np.linalg.norm(np.asarray(s.properties["forces"]), axis=1).max())
+                       if len(s.atoms) else 0.0 for s in frames],
+            "units": "eV/Å",
+        }
+
+    return {"meta": {"name": name}, "structures": structures, "properties": props}
+
+
+def _scalar_keys(structure) -> set[str]:
+    """Property keys whose value is a plain number (skip forces/arrays/None)."""
+    return {
+        k for k, v in structure.properties.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
+
+
+def _structure_entry(structure) -> dict:
+    """One chemiscope structure: symbols, xyz, and the cell when periodic."""
+    atoms = structure.atoms
+    pos = atoms.get_positions()
+    entry = {
+        "size": len(atoms),
+        "names": [str(sym) for sym in atoms.get_chemical_symbols()],
+        "x": pos[:, 0].tolist(),
+        "y": pos[:, 1].tolist(),
+        "z": pos[:, 2].tolist(),
+    }
+    cell = atoms.get_cell()
+    if atoms.get_pbc().any() and cell.any():
+        # chemiscope wants the cell row-major: [ax,ay,az, bx,by,bz, cx,cy,cz]
+        entry["cell"] = [float(v) for v in cell.array.reshape(-1)]
+    return entry
 
 
 def validate_config_text(text: str) -> dict:

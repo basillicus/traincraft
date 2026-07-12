@@ -77,6 +77,21 @@ def create_app(outdir: "str | Path" = "runs", config_path: "str | Path | None" =
         """A stage's manifest.json (label, train)."""
         return _found(core.get_manifest, outdir, name, stage)
 
+    @app.get("/runs/{name}/frames")
+    def run_frames(name: str, stage: str = "selected") -> dict:
+        """One data stage's structures + properties as a chemiscope dataset.
+
+        ``stage`` is one of ``seeds|candidates|selected|labeled``. The payload is
+        chemiscope's own JSON, so it drives the workbench viewer and also opens
+        directly on chemiscope.org.
+        """
+        return _found(core.get_frames, outdir, name, stage)
+
+    @app.get("/runs/{name}/frame-stages")
+    def run_frame_stages(name: str) -> list[str]:
+        """Which data stages of the run have frames on disk (funnel order)."""
+        return _found(core.frame_stages, outdir, name)
+
     @app.post("/config/validate")
     def validate_config(body: ConfigText) -> dict:
         """Validate TOML config text (same check as `traincraft validate`)."""

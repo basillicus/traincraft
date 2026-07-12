@@ -111,6 +111,41 @@ def test_get_manifest(runs_root):
         core.get_manifest(runs_root, "svc", "geometry")
 
 
+def test_frame_stages(runs_root):
+    # every stage of a full run wrote frames, in funnel order
+    assert core.frame_stages(runs_root, "svc") == ["seeds", "candidates", "selected", "labeled"]
+
+
+def test_get_frames_chemiscope_shape(runs_root):
+    ds = core.get_frames(runs_root, "svc", "selected")
+    assert set(ds) == {"meta", "structures", "properties"}
+    n = len(ds["structures"])
+    assert n == 2  # selection budget
+
+    s0 = ds["structures"][0]
+    assert s0["size"] == len(s0["names"]) == len(s0["x"]) == len(s0["y"]) == len(s0["z"])
+    assert len(s0["cell"]) == 9  # periodic Cu supercell carries a cell
+
+    props = ds["properties"]
+    # always-present axes, plus energies/forces from the EMT-labeled frames
+    assert {"index", "n_atoms", "origin", "energy", "energy_per_atom", "fmax"} <= set(props)
+    assert all(len(p["values"]) == n for p in props.values())
+    assert props["origin"]["values"][0] in ("ml_sampled", "generated")
+
+
+def test_get_frames_seeds_has_no_energy(runs_root):
+    # geometry seeds are unlabeled: axes exist so the map still renders, but no
+    # energy/fmax until a calculator has touched them
+    props = core.get_frames(runs_root, "svc", "seeds")["properties"]
+    assert {"index", "n_atoms", "origin"} <= set(props)
+    assert "energy" not in props and "fmax" not in props
+
+
+def test_get_frames_rejects_bad_stage_and_missing(runs_root, tmp_path):
+    with pytest.raises(FileNotFoundError, match="unknown data stage"):
+        core.get_frames(runs_root, "svc", "bogus")
+
+
 def test_unknown_run_raises(runs_root):
     with pytest.raises(FileNotFoundError):
         core.get_run(runs_root, "nope")
@@ -218,6 +253,13 @@ def test_http_endpoints(runs_root):
     assert client.get("/runs/nope").status_code == 404
     assert client.get("/runs/svc/manifest/geometry").status_code == 404
 
+    assert client.get("/runs/svc/frame-stages").json() == [
+        "seeds", "candidates", "selected", "labeled",
+    ]
+    frames = client.get("/runs/svc/frames", params={"stage": "selected"}).json()
+    assert len(frames["structures"]) == 2 and "energy" in frames["properties"]
+    assert client.get("/runs/svc/frames", params={"stage": "bogus"}).status_code == 404
+
     ok = client.post("/config/validate", json={"toml": "[run]\nname = 'x'\n"})
     assert ok.json()["valid"] is True
 
@@ -251,5 +293,6 @@ def test_mcp_tools_mirror_core(runs_root):
     tools = {t.name for t in asyncio.run(server.list_tools())}
     assert tools == {
         "list_runs", "run_status", "quality_report", "stage_manifest",
+        "list_frame_stages", "frames",
         "validate_config", "read_config", "patch_config", "submit_run",
     }
