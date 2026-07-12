@@ -231,6 +231,54 @@ def submit(
         typer.echo(f"  {job.stage}{dep}: {job.script}{jid}")
 
 
+@app.command("learning-curve", rich_help_panel=_RUN)
+def learning_curve_cmd(
+    config: Path = typer.Argument(..., exists=True, readable=True, help="the .toml to use"),
+    fractions: str = typer.Option(
+        "0.125,0.25,0.5,1.0", "--fractions",
+        help="comma-separated training-set fractions in (0, 1]",
+    ),
+) -> None:
+    """Validation error vs training-set size (retrains once per fraction!).
+
+    Trains the \\[training] model on nested random subsets of the training
+    frames, validates each against one fixed holdout, and writes
+    [cyan]runs/<name>/validation/learning_curve.json[/]. Run it where the
+    trainer runs (e.g. inside a GPU allocation).
+
+    [b]Example[/]
+
+    \b
+      [cyan]pixi run -e mace traincraft learning-curve my_run.toml --fractions 0.25,0.5,1.0[/]
+    """
+    from .validation.learning_curve import learning_curve
+
+    _setup_logging()
+    cfg = load_config(config)
+    try:
+        parsed = [float(x) for x in fractions.split(",") if x.strip()]
+    except ValueError:
+        typer.echo(f"--fractions must be comma-separated numbers, got {fractions!r}")
+        raise typer.Exit(code=2) from None
+    curve = learning_curve(cfg, fractions=parsed)
+
+    table = Table(title="learning curve")
+    table.add_column("n_train", justify="right")
+    shown = [
+        m for m in ("energy_mae_per_atom", "forces_rmse")
+        if any(m in p["metrics"] for p in curve["points"])
+    ]
+    for metric in shown:
+        table.add_column(metric, justify="right")
+    for point in curve["points"]:
+        table.add_row(
+            str(point["n_train"]),
+            *(f"{point['metrics'].get(m, float('nan')):.6f}" for m in shown),
+        )
+    _console.print(table)
+    typer.echo(f"wrote {curve['path']} (holdout: {curve['n_holdout']} frames)")
+
+
 # --- 3 · inspect ---------------------------------------------------------------
 
 @app.command(rich_help_panel=_INSPECT)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .dynamics import ProbeSeries, run_probe_md, stability_metrics
+from .learning_curve import learning_curve
 from .spectra import (
     ir_spectrum,
     power_spectrum,
@@ -25,6 +26,7 @@ __all__ = [
     "ProbeSeries",
     "ValidationResult",
     "ir_spectrum",
+    "learning_curve",
     "load_reference_frames",
     "power_spectrum",
     "raman_spectra",
