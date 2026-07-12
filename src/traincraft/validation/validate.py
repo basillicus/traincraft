@@ -251,10 +251,7 @@ def run_validation(frames: list[Structure], calc_cfg, cfg, *, out_dir=None) -> V
 
     report_path = None
     if out_dir is not None:
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        report_path = out_dir / REPORT_NAME
-        report_path.write_text(json.dumps(report, indent=2))
+        report_path = _write_report(report, out_dir)
 
     return ValidationResult(
         metrics=metrics,
@@ -265,3 +262,68 @@ def run_validation(frames: list[Structure], calc_cfg, cfg, *, out_dir=None) -> V
         report=report,
         report_path=report_path,
     )
+
+
+def _write_report(report: dict, out_dir) -> Path:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / REPORT_NAME
+    report_path.write_text(json.dumps(report, indent=2))
+    return report_path
+
+
+# --- validation science: NVE stability probe (+ spectra) -----------------------
+
+def _stability_probes(frames, calc_cfg, scfg) -> dict:
+    """NVE-probe the first ``n_structures`` frames; fold to worst-case metrics."""
+    from .dynamics import run_probe_md, stability_metrics
+
+    calc = make_calculator(calc_cfg)
+    probes = []
+    for i, s in enumerate(frames[: scfg.n_structures]):
+        series = run_probe_md(
+            s.to_ase(with_properties=False), calc,
+            temperature=scfg.temperature, timestep=scfg.timestep,
+            equilibration_steps=scfg.equilibration_steps, steps=scfg.steps,
+            seed=i,
+        )
+        probes.append(
+            {"frame": i, "aborted_at": series.aborted_at, **stability_metrics(series)}
+        )
+    metrics: dict = {"nve_aborted": max(p["nve_aborted"] for p in probes)}
+    for name in ("nve_drift_mev_per_atom_ps", "nve_energy_std_mev_per_atom"):
+        values = [p[name] for p in probes if name in p]
+        if values:  # absent only when a probe died before its second sample
+            metrics[name] = max(values)
+    metrics["nve_temp_mean"] = float(
+        np.mean([p["nve_temp_mean"] for p in probes])
+    )
+    return {"config": scfg.model_dump(), "probes": probes, "metrics": metrics}
+
+
+def run_validation_science(frames, calc_cfg, cfg, *, out_dir=None) -> ValidationResult:
+    """Parity plus the configured physics probes, folded into one report.
+
+    Runs ``run_validation`` (parity), then the NVE stability probe when
+    ``cfg.stability`` is set; probe metrics join the flat ``metrics`` dict and
+    thresholds are applied once over the union, so ``nve_*`` names threshold
+    exactly like parity metrics. A probe that aborts is a *result*
+    (``nve_aborted = 1``), not an exception.
+    """
+    parity_cfg = cfg.model_copy(update={"thresholds": {}}) if cfg.thresholds else cfg
+    result = run_validation(frames, calc_cfg, parity_cfg, out_dir=None)
+    report = result.report
+
+    if cfg.stability is not None:
+        stability = _stability_probes(frames, calc_cfg, cfg.stability)
+        report["stability"] = stability
+        result.metrics.update(stability["metrics"])
+        report["metrics"] = result.metrics
+
+    checks, passed = _apply_thresholds(result.metrics, cfg.thresholds)
+    report.update(thresholds=dict(cfg.thresholds), checks=checks, passed=passed)
+    result.checks, result.passed = checks, passed
+
+    if out_dir is not None:
+        result.report_path = _write_report(report, out_dir)
+    return result

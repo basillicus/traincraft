@@ -865,6 +865,23 @@ TrainingConfig = Annotated[MaceTrainer, Field(discriminator="type")]
 
 
 # ------------------------------------------------------------------------ validation
+class StabilityConfig(TCModel):
+    """NVE stability probe: can the model survive its own dynamics?
+
+    Langevin equilibration to ``temperature``, then ``steps`` of NVE
+    (Velocity-Verlet) production; energy conservation is folded into the
+    quality report as ``nve_*`` metrics (thresholdable, e.g.
+    ``nve_drift_mev_per_atom_ps``). Probes start from the first
+    ``n_structures`` reference frames; the worst drift is reported.
+    """
+
+    steps: int = Field(default=2000, ge=2)  # NVE production steps
+    timestep: float = Field(default=1.0, gt=0)  # fs
+    temperature: float = Field(default=300.0, gt=0)  # K
+    equilibration_steps: int = Field(default=500, ge=0)
+    n_structures: int = Field(default=1, ge=1)
+
+
 class ValidationConfig(TCModel):
     """Measure a model against reference-labeled frames → ``quality_report.json``.
 
@@ -884,6 +901,7 @@ class ValidationConfig(TCModel):
     properties: list[_HEAD] | None = None  # default: whatever the references carry
     max_frames: int | None = None  # cap for quick checks
     thresholds: dict[str, float] = Field(default_factory=dict)
+    stability: StabilityConfig | None = None  # NVE probe (off by default)
 
 
 # --------------------------------------------------------------------- orchestration

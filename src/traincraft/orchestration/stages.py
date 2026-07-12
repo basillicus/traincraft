@@ -46,7 +46,12 @@ from ..sampling import run_sampling
 from ..selection import run_funnel
 from ..state import log_event
 from ..training import run_training
-from ..validation import REPORT_NAME, load_reference_frames, resolve_calculator, run_validation
+from ..validation import (
+    REPORT_NAME,
+    load_reference_frames,
+    resolve_calculator,
+    run_validation_science,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -368,7 +373,9 @@ def stage_validate(config, ws, force=False):
     calc_cfg = resolve_calculator(config.validation, ws.root / "model" / "manifest.json")
     _emit(ws, "validate", "start", n_in=len(frames))
     t0 = time.perf_counter()
-    result = run_validation(frames, calc_cfg, config.validation, out_dir=ws.root / "validation")
+    result = run_validation_science(
+        frames, calc_cfg, config.validation, out_dir=ws.root / "validation"
+    )
     _write_key(out, key)
     verdict = {True: "passed", False: "FAILED", None: "no thresholds set"}[result.passed]
     logger.info(
