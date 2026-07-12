@@ -106,6 +106,27 @@ def test_remote_dry_run_renders_without_ssh(fake_bin, tmp_path, monkeypatch):
     assert "$MYSCRATCH/tcruns/rrun" in script  # unresolved, for inspection only
 
 
+def test_sharded_submit_keeps_merge_out_of_planned_stages(fake_bin, tmp_path, monkeypatch):
+    from traincraft.config.models import EmtCalc, LabelingConfig, SlurmStage
+    from traincraft.state import run_status
+
+    cfg, _, mirror = _remote_cfg(tmp_path, monkeypatch)
+    cfg = cfg.model_copy(update={"labeling": LabelingConfig(calculator=EmtCalc())})
+    cfg.orchestration.slurm.stages["label"] = SlurmStage(shards=2)
+    submit_slurm(cfg, "ignored.toml")
+
+    events = read_events(mirror / "rrun")
+    run = [e for e in events if e["stage"] == "run"][0]
+    # the merge job is polled (jobs) but never planned (stages): a finished
+    # run must read "completed" without a phantom label_merge stage
+    assert "label_merge" in run["jobs"]
+    assert "label_merge" not in run["stages"]
+    sub = [e for e in events if e["event"] == "submitted"]
+    assert {e["stage"] for e in sub} == {"geometry", "label"}
+    assert [e.get("role") for e in sub if e["stage"] == "label"] == [None, "merge"]
+    assert "label_merge" not in run_status(mirror / "rrun")["stages"]
+
+
 def test_local_submit_still_uses_local_paths_and_gets_ids(fake_bin, tmp_path, monkeypatch):
     cfg, _, mirror = _remote_cfg(tmp_path, monkeypatch)
     local = cfg.model_copy(

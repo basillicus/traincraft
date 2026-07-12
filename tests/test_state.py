@@ -82,10 +82,12 @@ def test_run_status_failed_and_recovered(tmp_path):
     assert st["status"] == "failed"
     assert "boom" in st["stages"]["geometry"]["error"]
 
-    # a successful rerun supersedes the failure
+    # a successful rerun supersedes the failure — including its error text
     log_event(tmp_path, "geometry", "start")
     log_event(tmp_path, "geometry", "done", n_frames=1)
-    assert run_status(tmp_path)["status"] == "completed"
+    st = run_status(tmp_path)
+    assert st["status"] == "completed"
+    assert "error" not in st["stages"]["geometry"]
 
 
 def test_run_status_label_progress_from_receipts(tmp_path):

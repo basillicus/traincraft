@@ -133,6 +133,10 @@ def run_status(run_dir: str | Path) -> dict:
             # Accumulate, never replace: a "start" must not drop the job_id
             # recorded by an earlier "submitted" event.
             st = stages.setdefault(name, {})
+            if ev in ("submitted", "start"):
+                # A new attempt supersedes an earlier failure of this stage.
+                st.pop("error", None)
+                st.pop("slurm_state", None)
             st.update(data)
             st["state"] = _STAGE_STATE[ev]
             if ev == "start":

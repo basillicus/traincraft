@@ -308,7 +308,8 @@ def submit(
     log_event(
         ws.root, "run", "start",
         engine="slurm",
-        stages=[j.stage for j in jobs],
+        # the merge job is label-stage bookkeeping, not a planned stage
+        stages=[j.stage for j in jobs if j.stage != "label_merge"],
         jobs={j.stage: j.job_id for j in jobs},
     )
     return jobs
@@ -355,7 +356,8 @@ def _submit_remote(
     log_event(
         ws.root, "run", "start",
         engine="slurm",
-        stages=[j.stage for j in jobs],
+        # the merge job is label-stage bookkeeping, not a planned stage
+        stages=[j.stage for j in jobs if j.stage != "label_merge"],
         jobs={j.stage: j.job_id for j in jobs},
         host=slurm.host,
         remote_dir=remote_dir,
