@@ -22,12 +22,16 @@ class ConfigText(BaseModel):
     toml: str
 
 
+class ConfigPatch(BaseModel):
+    updates: dict
+
+
 class Submission(BaseModel):
     config_path: str
     force: bool = False
 
 
-def create_app(outdir: "str | Path" = "runs"):
+def create_app(outdir: "str | Path" = "runs", config_path: "str | Path | None" = None):
     try:
         from fastapi import FastAPI, HTTPException
     except ImportError as exc:  # pragma: no cover
@@ -77,6 +81,29 @@ def create_app(outdir: "str | Path" = "runs"):
     def validate_config(body: ConfigText) -> dict:
         """Validate TOML config text (same check as `traincraft validate`)."""
         return core.validate_config_text(body.toml)
+
+    def _config_file() -> Path:
+        if config_path is None:
+            raise HTTPException(
+                status_code=404,
+                detail="serve was started without --config; config editing is disabled",
+            )
+        return Path(config_path)
+
+    @app.get("/config")
+    def get_config() -> dict:
+        """The workspace config file's text (`traincraft serve --config PATH`)."""
+        return _found(core.read_config, _config_file())
+
+    @app.put("/config")
+    def put_config(body: ConfigText) -> dict:
+        """Replace the config file; invalid TOML is rejected, never written."""
+        return core.write_config(_config_file(), body.toml)
+
+    @app.post("/config/patch")
+    def patch_config(body: ConfigPatch) -> dict:
+        """Apply dotted-key updates (comment-preserving, via tomlkit)."""
+        return _found(core.patch_config, _config_file(), body.updates)
 
     @app.post("/runs")
     def submit(body: Submission) -> dict:

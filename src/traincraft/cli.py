@@ -341,6 +341,9 @@ def serve(
     outdir: Path = typer.Argument("runs", help="runs root to serve"),
     host: str = typer.Option("127.0.0.1", help="bind address (keep it local: no auth)"),
     port: int = typer.Option(8137, help="port"),
+    config: Path = typer.Option(
+        None, "--config", help="config.toml to expose for reading/editing at /config"
+    ),
 ) -> None:
     """Serve the HTTP API over OUTDIR (OpenAPI docs at /docs).
 
@@ -357,12 +360,15 @@ def serve(
         typer.echo("the HTTP service needs fastapi + uvicorn: pixi install -e service")
         raise typer.Exit(code=1) from None
     _setup_logging()
-    uvicorn.run(create_app(outdir), host=host, port=port)
+    uvicorn.run(create_app(outdir, config_path=config), host=host, port=port)
 
 
 @app.command(rich_help_panel=_SERVE)
 def mcp(
     outdir: Path = typer.Argument("runs", help="runs root the tools operate on"),
+    config: Path = typer.Option(
+        None, "--config", help="config.toml the read_config/patch_config tools operate on"
+    ),
 ) -> None:
     """Run the MCP server on stdio — the same operations as agent tools.
 
@@ -376,7 +382,7 @@ def mcp(
     except ImportError:
         typer.echo("the MCP server needs the mcp package: pixi install -e service")
         raise typer.Exit(code=1) from None
-    create_mcp(outdir).run()
+    create_mcp(outdir, config_path=config).run()
 
 
 if __name__ == "__main__":  # pragma: no cover

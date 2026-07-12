@@ -17,7 +17,7 @@ from pathlib import Path
 from . import core
 
 
-def create_mcp(outdir: str | Path = "runs"):
+def create_mcp(outdir: str | Path = "runs", config_path: str | Path | None = None):
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:  # pragma: no cover
@@ -70,6 +70,24 @@ def create_mcp(outdir: str | Path = "runs"):
         Returns {valid, name, stages, errors}. ALWAYS validate before submitting;
         fix every error rather than guessing at field names."""
         return core.validate_config_text(toml_text)
+
+    @server.tool()
+    def read_config() -> dict:
+        """The workspace config file's text ({path, toml}), when the server was
+        started with one. Read it before proposing any config change."""
+        if config_path is None:
+            raise FileNotFoundError("the server was started without a config file")
+        return core.read_config(config_path)
+
+    @server.tool()
+    def patch_config(updates: dict) -> dict:
+        """Apply dotted-key updates to the workspace config file, preserving
+        comments and formatting (e.g. {"sampling.temperature": 400.0}). The
+        result is validated and only written when valid; returns the new text
+        either way. Prefer this over rewriting the whole file."""
+        if config_path is None:
+            raise FileNotFoundError("the server was started without a config file")
+        return core.patch_config(config_path, updates)
 
     @server.tool()
     def submit_run(config_path: str, force: bool = False) -> dict:

@@ -100,6 +100,62 @@ def validate_config_text(text: str) -> dict:
     }
 
 
+def read_config(config_path: str | Path) -> dict:
+    """The workspace config file's current text. Returns ``{"path", "toml"}``."""
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"no config file at {path}")
+    return {"path": str(path), "toml": path.read_text()}
+
+
+def write_config(config_path: str | Path, text: str) -> dict:
+    """Replace the config file with ``text`` — but only if it validates.
+
+    Returns the validation result plus ``saved``. An invalid config is never
+    written (the caller keeps its draft), so the file on disk always loads.
+    """
+    result = validate_config_text(text)
+    if result["valid"]:
+        _write_atomic(Path(config_path), text)
+    return {"saved": result["valid"], **result}
+
+
+def patch_config(config_path: str | Path, updates: dict) -> dict:
+    """Apply dotted-key ``updates`` to the config file, preserving everything else.
+
+    ``{"sampling.temperature": 400.0}`` rewrites just that key through tomlkit,
+    so comments and formatting survive — this is how widget edits become config
+    edits. Missing intermediate tables are created. The patched text is
+    validated and only written when valid; it is returned either way so the
+    caller can show what the edit produced.
+    """
+    import tomlkit
+
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"no config file at {path}")
+    doc = tomlkit.parse(path.read_text())
+    for dotted, value in updates.items():
+        node = doc
+        *parents, leaf = dotted.split(".")
+        for part in parents:
+            if part not in node:
+                node[part] = tomlkit.table()
+            node = node[part]
+        node[leaf] = value
+    text = tomlkit.dumps(doc)
+    result = validate_config_text(text)
+    if result["valid"]:
+        _write_atomic(path, text)
+    return {"saved": result["valid"], "toml": text, **result}
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
 def submit_config(config_path: str | Path, *, force: bool = False) -> dict:
     """Start the pipeline for a config file; return immediately.
 

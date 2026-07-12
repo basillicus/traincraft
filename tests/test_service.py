@@ -155,15 +155,58 @@ def test_submit_config_local_detaches(tmp_path, monkeypatch):
     assert calls["kwargs"]["start_new_session"] is True
 
 
+# --- config file read/write/patch ---------------------------------------------
+
+@pytest.fixture()
+def config_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "# my workspace\n" + _CONFIG_TOML.format(outdir=(tmp_path / "runs").as_posix())
+    )
+    return path
+
+
+def test_read_config(config_file):
+    out = core.read_config(config_file)
+    assert out["path"] == str(config_file)
+    assert out["toml"].startswith("# my workspace")
+    with pytest.raises(FileNotFoundError):
+        core.read_config(config_file.parent / "nope.toml")
+
+
+def test_write_config_rejects_invalid(config_file):
+    before = config_file.read_text()
+    out = core.write_config(config_file, "[geometry.builder]\ntype = 'nope'\n")
+    assert out["saved"] is False and out["valid"] is False
+    assert config_file.read_text() == before  # invalid text never lands on disk
+
+    ok = core.write_config(config_file, before.replace('name = "svc"', 'name = "svc2"'))
+    assert ok["saved"] is True and ok["name"] == "svc2"
+    assert 'name = "svc2"' in config_file.read_text()
+
+
+def test_patch_config_preserves_comments(config_file):
+    out = core.patch_config(config_file, {"sampling.temperature": 450.0, "run.seed": 7})
+    assert out["saved"] is True
+    text = config_file.read_text()
+    assert text.startswith("# my workspace")  # tomlkit keeps comments/format
+    assert "temperature = 450.0" in text
+    assert "seed = 7" in text
+
+    bad = core.patch_config(config_file, {"selection.budget": "not a number"})
+    assert bad["saved"] is False and bad["valid"] is False
+    assert "temperature = 450.0" in config_file.read_text()  # file untouched
+
+
 # --- HTTP app (needs fastapi) ------------------------------------------------
 
-def _client(runs_root):
+def _client(runs_root, config_path=None):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     from traincraft.service import create_app
 
-    return TestClient(create_app(runs_root))
+    return TestClient(create_app(runs_root, config_path=config_path))
 
 
 def test_http_endpoints(runs_root):
@@ -178,6 +221,23 @@ def test_http_endpoints(runs_root):
     ok = client.post("/config/validate", json={"toml": "[run]\nname = 'x'\n"})
     assert ok.json()["valid"] is True
 
+    # config editing is disabled unless serve was given --config
+    assert client.get("/config").status_code == 404
+
+
+def test_http_config_endpoints(runs_root, config_file):
+    client = _client(runs_root, config_path=config_file)
+
+    got = client.get("/config").json()
+    assert got["toml"].startswith("# my workspace")
+
+    patched = client.post("/config/patch", json={"updates": {"run.seed": 9}}).json()
+    assert patched["saved"] is True
+    assert "seed = 9" in client.get("/config").json()["toml"]
+
+    put = client.put("/config", json={"toml": got["toml"]}).json()
+    assert put["saved"] is True
+
 
 # --- MCP server (needs mcp) --------------------------------------------------
 
@@ -190,6 +250,6 @@ def test_mcp_tools_mirror_core(runs_root):
     server = create_mcp(runs_root)
     tools = {t.name for t in asyncio.run(server.list_tools())}
     assert tools == {
-        "list_runs", "run_status", "quality_report",
-        "stage_manifest", "validate_config", "submit_run",
+        "list_runs", "run_status", "quality_report", "stage_manifest",
+        "validate_config", "read_config", "patch_config", "submit_run",
     }
