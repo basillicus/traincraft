@@ -91,6 +91,8 @@ traincraft stage NAME CONFIG [--force]
 | `NAME` | One of: `geometry`, `sample`, `select`, `label`, `dataset`, `train`, `validate` |
 | `CONFIG` | Path to a `.toml` file |
 | `--force` | Recompute even if the stage's artifact already exists |
+| `--shard I:N` | `label` only: this task labels the I-th of N frame shards into `labeled_dft/shard_I/` (what a `shards = N` job array runs per element) |
+| `--merge-shards` | `label` only: assemble the shard journals into `labeled.extxyz` (never recomputes; missing frames are recorded as failures) |
 
 **Example — train on a dataset you already built:**
 
@@ -126,6 +128,34 @@ traincraft submit CONFIG [--dry-run]
 The GPU stages (`sample`, `train`, `validate`) run in `traincraft-mlip.sif` with
 `--nv`; the DFT `label` stage injects the engine command. See
 [Run on HPC](../how-to/hpc.md).
+
+When the cluster profile sets `host` (an SSH alias), submission happens **over
+ssh from wherever you are**: the run dir is created at `remote_root/<run.name>`
+on the cluster, a resolved config snapshot plus the input files are shipped
+there, and the local run dir becomes a mirror holding the rendered scripts and
+submission events. Follow the run with [`traincraft watch`](#traincraft-watch).
+
+---
+
+## `traincraft watch`
+
+Follow a submitted Slurm run until it finishes. Each pass polls the scheduler
+(`sacct`, over ssh in remote mode), pulls the run's remote `events.jsonl` and
+labeling receipts into the local mirror, and records queue-level deaths (OOM,
+timeout, cancellation) that the stage process never got to log — so
+`traincraft status` never lies about a job the queue killed. Re-entrant:
+Ctrl-C and rerun any time.
+
+```bash
+traincraft watch CONFIG_OR_RUN_DIR [--interval 60] [--once]
+```
+
+| Option | Description |
+|---|---|
+| `--interval` | Seconds between polls (default 60) |
+| `--once` | One pass: refresh state, print it, exit |
+
+Exit code: `0` completed, `1` failed, `3` still in progress (only with `--once`).
 
 ---
 

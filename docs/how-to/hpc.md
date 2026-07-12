@@ -134,6 +134,91 @@ Any inline `[orchestration.slurm]` keys you add **override** the profile (handy
 for testing — e.g. drop `ntasks` while debugging), and inline per-stage tables
 deep-merge onto the profile's. The profile is the base; inline wins.
 
+## Submit from your laptop or VM (SSH mode)
+
+Add two keys to the cluster profile and you no longer need to be on the login
+node — `traincraft submit` reaches it over SSH:
+
+```toml
+# ~/.traincraft/clusters/leonardo.toml
+host = "leonardo"                        # SSH alias from ~/.ssh/config
+remote_root = "$SCRATCH/traincraft-runs" # run dirs live here ON the cluster
+# ... the rest of the profile as before
+```
+
+What happens at submit:
+
+1. `remote_root` is resolved **on the remote shell** (so `$SCRATCH`/`~` mean
+   the cluster's, never your laptop's) and `remote_root/<run.name>` becomes the
+   run directory the jobs read and write.
+2. A **resolved config snapshot** is shipped to `<run dir>/config.toml`: the
+   profile is baked in (`profile`/`host`/`remote_root` stripped — remote jobs
+   are local to the cluster), and input files the config references
+   (`geometry.source.path`, `geometry.builder.file`, `validation.test_file`)
+   are copied to `<run dir>/inputs/` and referenced relatively. Any *other*
+   file paths (e.g. `species[].file`, a custom model path) must already be
+   valid on the cluster.
+3. The sbatch scripts are rendered with remote paths, pushed, and submitted
+   afterok-chained (with `--kill-on-invalid-dep=yes`, so a failed stage takes
+   its dependents down instead of leaving them pending forever).
+
+Your **local** run dir becomes a *mirror*: the rendered scripts, the shipped
+snapshot (`config.remote.toml`), per-stage `submitted` events with job ids, and
+whatever `traincraft watch` pulls back. `traincraft status`/`runs` work on it
+unchanged. The remote run dir stays the source of truth for stage execution.
+
+SSH must be non-interactive (`BatchMode`): key-based auth that works without a
+prompt. For frequent polling, connection multiplexing in `~/.ssh/config` avoids
+a new handshake per command:
+
+```
+Host leonardo
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 10m
+```
+
+## Watch a run
+
+```bash
+traincraft watch my_run.toml              # poll every 60 s until it finishes
+traincraft watch runs/my_run --once       # one refresh pass (exit 3 if ongoing)
+```
+
+Each pass pulls the remote `events.jsonl` + labeling receipts into the mirror,
+polls `sacct` for every submitted job, and — crucially — records a `failed`
+event for a job the **queue** killed (OOM, timeout, `scancel`, node failure)
+that never got to log its own failure. Re-entrant and safe to interrupt: all
+state lives in the run's event log. Requires `sacct` (Slurm accounting) on the
+cluster.
+
+## Shard the label stage
+
+DFT labeling is embarrassingly parallel across frames. Turn the single label
+job into a **job array** of N independent shard tasks plus a small merge job:
+
+```toml
+[orchestration.slurm.stages.label]
+partition = "dcgp_usr_prod"
+nodes = 2                # per shard task — the full DFT allocation each
+ntasks = 224
+shards = 8               # 8 array elements, frames dealt round-robin
+```
+
+Each task runs `traincraft stage label config.toml --shard I:8` into its own
+`labeled_dft/shard_I/` (own scratch, receipts, resume journal — rerunning a
+failed shard is incremental). The merge job then assembles the shard journals
+into `labeled.extxyz`, recording frames no shard labeled as failures — it
+never runs DFT itself. Retry failed frames by resubmitting the shards.
+Shard count is pure execution config: changing it never invalidates the label
+stage's cache. Live progress (`traincraft status` / `watch`) sums all shard
+receipts. Merge-job resources are overridable via
+`[orchestration.slurm.stages.label_merge]`.
+
+Pick the shard count from queue limits and DFT cost per frame: bigger shards
+waste less queue time, smaller ones parallelize better and lose less work when
+one dies.
+
 ## Two knobs that make it portable: `runtime` and `mpi`
 
 There is **no universal MPI setup** — the cluster decides. TrainCraft exposes this
@@ -180,6 +265,8 @@ Leonardo has a GPU **Booster** (A100) and a CPU **DCGP** partition, and
 ```toml
 [orchestration.slurm]
 account = "EUHPC_xxxxxxx"
+host    = "leonardo"               # submit over ssh (drop to submit on-node)
+remote_root = "$SCRATCH/traincraft-runs"
 runtime = "apptainer"
 mpi     = "pmix"
 sif_dir = "$WORK/sif"
@@ -195,6 +282,7 @@ gpus = 1
 partition = "dcgp_usr_prod"
 nodes = 2
 ntasks = 224
+shards = 8                            # optional: label as an 8-task job array
 ```
 
 Fill the `TODO(site)` markers in `containers/traincraft-dft.def` (target arch, MKL
