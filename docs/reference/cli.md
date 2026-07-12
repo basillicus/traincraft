@@ -105,8 +105,31 @@ stage 'train': 42 frames
 The `train` stage writes `runs/<name>/model/<name>.model` and a `manifest.json`.
 The `validate` stage writes `runs/<name>/validation/quality_report.json` —
 parity metrics + threshold checks for the trained model (see
-[`[validation]`](config.md#validation)).
+[`[validation]`](config.md#validation)), plus the NVE stability metrics and
+`validation/spectra/` artifacts when configured (see
+[Validation Science](../how-to/validation-science.md)).
 See [Tutorial 10 · Training](../tutorials/10-training.md).
+
+---
+
+## `traincraft learning-curve`
+
+Validation error vs training-set size: retrain the `[training]` model on
+nested random subsets and validate every point against one fixed holdout.
+
+```bash
+pixi run -e mace traincraft learning-curve CONFIG [--fractions 0.125,0.25,0.5,1.0]
+```
+
+| Option | Description |
+|---|---|
+| `--fractions` | Comma-separated training-set fractions in `(0, 1]` |
+
+Prints a table (`n_train` vs the headline metrics) and writes
+`runs/<name>/validation/learning_curve.json`. It retrains once per fraction —
+run it where training runs (e.g. inside a GPU allocation). A diagnostic
+command, not a pipeline stage: no events, no cache keys. See
+[Validation Science](../how-to/validation-science.md#learning-curve-error-vs-training-set-size).
 
 ---
 

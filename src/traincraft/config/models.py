@@ -581,6 +581,17 @@ class MaceCalc(TCModel):
     model_path: FsPath | None = None  # local fine-tuned model
     device: str = "cpu"
     default_dtype: str = "float32"
+    # MACE calculator class for dielectric models trained with dipole/
+    # polarizability heads (e.g. "DipoleMACE", "EnergyDipoleMACE"). These
+    # evolve faster than the energy/forces path — verify the name against your
+    # installed MACE, the same way the QE ph.x polarizability path is gated.
+    model_type: str | None = None
+
+    @model_validator(mode="after")
+    def _model_type_needs_path(self) -> MaceCalc:
+        if self.model_type and not self.model_path:
+            raise ValueError("[calculator] 'model_type' requires a local 'model_path'")
+        return self
 
 
 # Properties a DFT labeler may be asked to produce beyond E/F/stress (always on).
@@ -865,6 +876,85 @@ TrainingConfig = Annotated[MaceTrainer, Field(discriminator="type")]
 
 
 # ------------------------------------------------------------------------ validation
+class StabilityConfig(TCModel):
+    """NVE stability probe: can the model survive its own dynamics?
+
+    Langevin equilibration to ``temperature``, then ``steps`` of NVE
+    (Velocity-Verlet) production; energy conservation is folded into the
+    quality report as ``nve_*`` metrics (thresholdable, e.g.
+    ``nve_drift_mev_per_atom_ps``). Probes start from the first
+    ``n_structures`` reference frames; the worst drift is reported.
+    """
+
+    steps: int = Field(default=2000, ge=2)  # NVE production steps
+    timestep: float = Field(default=1.0, gt=0)  # fs
+    temperature: float = Field(default=300.0, gt=0)  # K
+    equilibration_steps: int = Field(default=500, ge=0)
+    n_structures: int = Field(default=1, ge=1)
+
+
+_SPECTRUM = Literal["vdos", "ir", "raman", "sfg"]
+
+
+class SpectraConfig(TCModel):
+    """Vibrational spectra reconstructed from MLIP-driven MD (the TCF route).
+
+    One production trajectory (NVT equilibration, then NVE) starting from the
+    first reference frame; velocities give the VDOS, the dipole time series the
+    IR spectrum, the polarizability the Raman spectra (VV/VH/depolarization),
+    and their cross-correlation the SFG response. ``calculator`` names the
+    dielectric model evaluating dipole/polarizability along the trajectory
+    (e.g. a trained ``AtomicDielectricMACE`` via ``model_type``); by default
+    the model under test is asked for them directly.
+
+    ``reference`` maps spectra to two-column files (``freq_cm1 intensity``,
+    experimental or DFT); each adds a ``<name>_spectral_error`` metric
+    (``1 - cosine similarity`` after common-grid Gaussian broadening) to the
+    quality report — the AL convergence hook. ``enhancement_file`` multiplies a
+    frequency-dependent electromagnetic enhancement profile onto the Raman
+    spectra (the SERS recipe; TrainCraft does not compute the EM field itself).
+    """
+
+    which: list[_SPECTRUM] = Field(default_factory=lambda: ["vdos", "ir", "raman"])
+    temperature: float = Field(default=300.0, gt=0)  # K
+    timestep: float = Field(default=0.5, gt=0)  # fs
+    equilibration_steps: int = Field(default=2000, ge=0)
+    steps: int = Field(default=20000, ge=16)  # NVE production steps
+    sample_every: int = Field(default=1, ge=1)
+    calculator: CalculatorConfig | None = None  # dielectric model (default: model under test)
+    qcf: Literal["harmonic", "standard", "schofield", "none"] = "harmonic"
+    laser_wavelength: float = Field(default=532.0, gt=0)  # nm (Raman prefactor)
+    sfg_component: str = "xxz"  # chi^(2) indices; "xxz" = ssp with z surface normal
+    freq_range: tuple[float, float] = (0.0, 4000.0)  # cm^-1 (written + compared)
+    broadening: float = Field(default=10.0, gt=0)  # cm^-1 (similarity metric)
+    reference: dict[_SPECTRUM, FsPath] = Field(default_factory=dict)
+    enhancement_file: FsPath | None = None  # two-column EM enhancement profile
+    save_series: bool = False  # keep the raw time series as spectra/series.npz
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SpectraConfig:
+        if not self.which:
+            raise ValueError("[validation.spectra] 'which' must not be empty")
+        if len(self.sfg_component) != 3 or any(c not in "xyz" for c in self.sfg_component):
+            raise ValueError(
+                f"[validation.spectra] sfg_component must be three of x/y/z, "
+                f"got {self.sfg_component!r}"
+            )
+        if self.freq_range[0] >= self.freq_range[1] or self.freq_range[0] < 0:
+            raise ValueError("[validation.spectra] freq_range must be 0 <= lo < hi")
+        if missing := set(self.reference) - set(self.which):
+            raise ValueError(
+                f"[validation.spectra] reference for {sorted(missing)} but 'which' "
+                f"is {self.which}"
+            )
+        if self.enhancement_file and "raman" not in self.which:
+            raise ValueError(
+                "[validation.spectra] enhancement_file applies to Raman spectra; "
+                "add 'raman' to 'which'"
+            )
+        return self
+
+
 class ValidationConfig(TCModel):
     """Measure a model against reference-labeled frames → ``quality_report.json``.
 
@@ -884,6 +974,8 @@ class ValidationConfig(TCModel):
     properties: list[_HEAD] | None = None  # default: whatever the references carry
     max_frames: int | None = None  # cap for quick checks
     thresholds: dict[str, float] = Field(default_factory=dict)
+    stability: StabilityConfig | None = None  # NVE probe (off by default)
+    spectra: SpectraConfig | None = None  # MD spectra reconstruction (off by default)
 
 
 # --------------------------------------------------------------------- orchestration

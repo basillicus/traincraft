@@ -385,6 +385,7 @@ Same as `tblite`. Uses the `xtb-python` binding instead.
 | `model_path` | `str \| null` | `null` | Path to a local `.model` checkpoint (overrides `model`) |
 | `device` | `str` | `"cpu"` | `"cpu"` or `"cuda"` |
 | `default_dtype` | `str` | `"float32"` | `"float32"` or `"float64"` |
+| `model_type` | `str \| null` | `null` | MACE calculator class for dielectric models trained with dipole/polarizability heads (e.g. `"DipoleMACE"`, `"EnergyDipoleMACE"`). Requires `model_path`; verify the name against your installed MACE version |
 
 ---
 
@@ -618,11 +619,15 @@ what the future active-learning loop will use as its convergence criterion.
 | `properties` | list \| null | `null` | Which properties to check (`energy`/`forces`/`stress`/`dipole`/`polarizability`). Default: everything the reference frames carry |
 | `max_frames` | `int \| null` | `null` | Cap the number of frames compared (quick checks) |
 | `thresholds` | `dict` | `{}` | Metric name → maximum allowed value; the report records each check and an overall `passed`. Unknown metric names fail fast |
+| `stability` | table \| null | `null` | NVE stability probe — see [`[validation.stability]`](#validationstability) |
+| `spectra` | table \| null | `null` | MD spectra reconstruction — see [`[validation.spectra]`](#validationspectra) |
 
 Metric names for `thresholds`: `energy_rmse`, `energy_mae`,
 `energy_rmse_per_atom`, `energy_mae_per_atom` (eV, eV/atom), `forces_rmse`,
-`forces_mae` (eV/Å), and `<property>_rmse`/`<property>_mae` for
-`stress`/`dipole`/`polarizability` when present.
+`forces_mae` (eV/Å), `<property>_rmse`/`<property>_mae` for
+`stress`/`dipole`/`polarizability` when present, the `nve_*` metrics when
+`stability` is set, and `spectra_md_aborted` / `<spectrum>_spectral_error`
+when `spectra` is set.
 
 ```toml
 [validation]
@@ -633,3 +638,46 @@ thresholds = { forces_rmse = 0.05, energy_mae_per_atom = 0.005 }
 A frame whose energy/forces prediction fails is skipped and recorded (same
 philosophy as `[labeling]`'s `on_error="skip"`); optional properties the model
 cannot produce are dropped per property without voiding the frame.
+
+### `[validation.stability]`
+
+NVE stability probe: Langevin equilibration then Velocity-Verlet (NVE)
+production with the model under test; energy-conservation metrics
+(`nve_aborted`, `nve_drift_mev_per_atom_ps`, `nve_energy_std_mev_per_atom`,
+`nve_temp_mean`) join the quality report. An exploding trajectory sets
+`nve_aborted = 1` instead of failing the stage. See
+[Validation Science](../how-to/validation-science.md).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `steps` | `int` | `2000` | NVE production steps |
+| `timestep` | `float` | `1.0` | fs |
+| `temperature` | `float` | `300.0` | Init + equilibration target (K) |
+| `equilibration_steps` | `int` | `500` | Langevin steps before production |
+| `n_structures` | `int` | `1` | Probe the first N reference frames; worst case reported |
+
+### `[validation.spectra]`
+
+Vibrational spectra reconstructed from one MLIP-MD trajectory via
+time-correlation functions: velocities → VDOS, dipole → IR, polarizability →
+Raman (VV/VH/depolarization), dipole×polarizability → SFG. Artifacts land in
+`validation/spectra/` (two-column `.dat` per spectrum + `spectra.json`). See
+[Validation Science](../how-to/validation-science.md) for the physics knobs.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `which` | `list` | `["vdos", "ir", "raman"]` | Any of `vdos`/`ir`/`raman`/`sfg` |
+| `temperature` | `float` | `300.0` | K |
+| `timestep` | `float` | `0.5` | fs (sets the Nyquist ceiling) |
+| `equilibration_steps` | `int` | `2000` | Langevin steps before production |
+| `steps` | `int` | `20000` | NVE production steps (sets resolution) |
+| `sample_every` | `int` | `1` | Record every Nth step |
+| `calculator` | calculator config \| null | `null` | Dielectric model evaluating dipole/polarizability along the trajectory (e.g. `mace` with `model_type`). Default: the model under test |
+| `qcf` | `str` | `"harmonic"` | Quantum correction: `harmonic`/`standard`/`schofield`/`none` |
+| `laser_wavelength` | `float` | `532.0` | nm — Raman Stokes prefactor |
+| `sfg_component` | `str` | `"xxz"` | χ⁽²⁾ indices (`"xxz"` = ssp, surface normal ∥ z) |
+| `freq_range` | `[lo, hi]` | `[0.0, 4000.0]` | cm⁻¹ — written + compared range |
+| `broadening` | `float` | `10.0` | cm⁻¹ Gaussian width for the similarity metric |
+| `reference` | `dict` | `{}` | Spectrum name → two-column file (`freq_cm1 intensity`); each adds a `<name>_spectral_error` metric |
+| `enhancement_file` | path \| null | `null` | Frequency-dependent EM enhancement profile multiplied onto Raman spectra (the SERS recipe) |
+| `save_series` | `bool` | `false` | Also keep the raw time series as `spectra/series.npz` |
