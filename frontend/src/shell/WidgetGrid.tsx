@@ -48,6 +48,7 @@ export function WidgetGrid({
           layout={layout}
           gridConfig={{ cols: 12, rowHeight: 72, margin: [14, 14] }}
           dragConfig={{ handle: '.ws-widget-head', cancel: 'button, input, select, a' }}
+          resizeConfig={{ enabled: true, handles: ['se', 's', 'e'] }}
           onLayoutChange={onLayout}
         >
           {layout.map((l) => (
