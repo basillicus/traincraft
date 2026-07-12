@@ -8,8 +8,15 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ApiError, getConfig, patchConfig, putConfig, validateConfig } from '../api/client'
-import type { ValidationResult } from '../api/types'
+import {
+  ApiError,
+  getConfig,
+  patchConfig,
+  putConfig,
+  setConstraints as setConstraintsApi,
+  validateConfig,
+} from '../api/client'
+import type { ConstraintSelection, ValidationResult } from '../api/types'
 import { patchLocal } from '../lib/toml'
 
 /** Shown when the service has no config to front (or is down) — real schema. */
@@ -67,12 +74,16 @@ interface Workspace {
   validation: ValidationResult | null
   selection: Selection
   linkOn: boolean
+  /** true when config edits persist server-side (file-backed and in sync) */
+  canEditConfig: boolean
 
   setToml: (text: string) => void
   validate: () => Promise<void>
   save: () => Promise<void>
   /** a widget edit: dotted keys → values, e.g. { "sampling.temperature": 400 } */
   patch: (updates: Record<string, unknown>) => Promise<void>
+  /** freeze atoms server-side (geometry constraints transform); empty clears */
+  setConstraints: (sel: ConstraintSelection) => Promise<void>
   select: (widget: string | null, node?: string | null) => void
   setLinkOn: (on: boolean) => void
 }
@@ -161,6 +172,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [configPath, dirty, toml, setToml],
   )
 
+  // Config edits live server-side (single source of truth). Only touch the file
+  // when it is the source and holds no unsaved draft, so we never clobber edits.
+  const setConstraints = useCallback(
+    async (sel: ConstraintSelection) => {
+      if (configPath === null || dirty) return
+      const result = await setConstraintsApi(sel)
+      setValidation(result)
+      if (result.toml !== undefined) setTomlState(result.toml)
+    },
+    [configPath, dirty],
+  )
+
   const select = useCallback((widget: string | null, node: string | null = null) => {
     setSelection({ widget, node })
   }, [])
@@ -168,10 +191,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Workspace>(
     () => ({
       toml, configPath, loaded, dirty, validation, selection, linkOn,
-      setToml, validate, save, patch, select, setLinkOn,
+      canEditConfig: configPath !== null && !dirty,
+      setToml, validate, save, patch, setConstraints, select, setLinkOn,
     }),
     [toml, configPath, loaded, dirty, validation, selection, linkOn,
-     setToml, validate, save, patch, select],
+     setToml, validate, save, patch, setConstraints, select],
   )
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>

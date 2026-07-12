@@ -26,6 +26,13 @@ class ConfigPatch(BaseModel):
     updates: dict
 
 
+class Constraints(BaseModel):
+    indices: "list[int] | None" = None
+    elements: "list[str] | None" = None
+    fragments: "list[int] | None" = None
+    below_z: "float | None" = None
+
+
 class Submission(BaseModel):
     config_path: str
     force: bool = False
@@ -119,6 +126,24 @@ def create_app(outdir: "str | Path" = "runs", config_path: "str | Path | None" =
     def patch_config(body: ConfigPatch) -> dict:
         """Apply dotted-key updates (comment-preserving, via tomlkit)."""
         return _found(core.patch_config, _config_file(), body.updates)
+
+    @app.post("/config/constraints")
+    def set_constraints(body: Constraints) -> dict:
+        """Upsert/clear the geometry constraints transform (freeze picked atoms).
+
+        The workbench's atom picker posts the selected ``indices`` (and/or
+        ``elements``/``fragments``/``below_z``); an empty body clears them.
+        """
+        config = _config_file()
+        return _found(
+            lambda: core.set_constraints(
+                config,
+                indices=body.indices,
+                elements=body.elements,
+                fragments=body.fragments,
+                below_z=body.below_z,
+            )
+        )
 
     @app.post("/runs")
     def submit(body: Submission) -> dict:

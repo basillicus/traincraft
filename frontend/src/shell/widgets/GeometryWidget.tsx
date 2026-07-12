@@ -1,7 +1,9 @@
 // Structures at each pipeline stage, in a real 3D viewer. One StructureView, a
 // data-stage selector (seeds | candidates | selected | labeled) lit up by what
-// the run actually produced, and a frame stepper for multi-frame stages. The
-// run is the config's [run].name; frames come from GET /runs/{name}/frames.
+// the run actually produced, and a frame stepper for multi-frame stages. On the
+// seeds stage atoms are pickable → "freeze" writes a geometry constraints
+// transform back to the config (server-side, the reviewable diff shows in the
+// config panel). The run is the config's [run].name.
 
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -23,7 +25,7 @@ function propChip(ds: ChemiscopeDataset, key: string, i: number, digits = 2): st
 }
 
 export function GeometryWidget() {
-  const { toml } = useWorkspace()
+  const { toml, canEditConfig, setConstraints } = useWorkspace()
   const runName = String(getValue(toml, 'run', 'name') ?? '').trim()
 
   const stagesQ = useQuery({
@@ -49,9 +51,40 @@ export function GeometryWidget() {
   const nFrames = ds?.structures.length ?? 0
 
   const [frame, setFrame] = useState(0)
-  useEffect(() => setFrame(0), [runName, stage]) // reset when the set of frames changes
+  const [picked, setPicked] = useState<number[]>([])
+  // Reset the frame and the atom picks when the set of frames changes.
+  useEffect(() => {
+    setFrame(0)
+    setPicked([])
+  }, [runName, stage])
+
   const i = Math.min(frame, Math.max(nFrames - 1, 0))
   const structure = ds?.structures[i] ?? null
+
+  // Constraints pin the *seed* geometry (index-stable), so picking is a
+  // seeds-stage affordance only.
+  const picking = stage === 'seeds'
+  const toggleAtom = (a: number) =>
+    setPicked((p) => (p.includes(a) ? p.filter((x) => x !== a) : [...p, a]))
+
+  const [busy, setBusy] = useState(false)
+  const freeze = async () => {
+    setBusy(true)
+    try {
+      await setConstraints({ indices: [...picked].sort((a, b) => a - b) })
+      setPicked([])
+    } finally {
+      setBusy(false)
+    }
+  }
+  const clearConstraints = async () => {
+    setBusy(true)
+    try {
+      await setConstraints({})
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="ws-fill">
@@ -90,6 +123,32 @@ export function GeometryWidget() {
         )}
       </div>
 
+      {picking && ds && structure && (
+        <div className="ws-toolbar">
+          <span className="ws-chip">{picked.length} picked</span>
+          <button
+            className="ws-mini"
+            disabled={busy || !canEditConfig || picked.length === 0}
+            title={canEditConfig ? 'freeze picked atoms (FixAtoms)' : 'needs a saved, file-backed config'}
+            onClick={freeze}
+          >
+            freeze selected ▣
+          </button>
+          <button className="ws-mini" disabled={busy || picked.length === 0} onClick={() => setPicked([])}>
+            deselect
+          </button>
+          <button
+            className="ws-mini"
+            disabled={busy || !canEditConfig}
+            title={canEditConfig ? 'remove the constraints transform' : 'needs a saved, file-backed config'}
+            onClick={clearConstraints}
+          >
+            clear constraints
+          </button>
+          <span className="hint">click atoms to select</span>
+        </div>
+      )}
+
       {runName === '' ? (
         <div className="ws-empty"><p>set <code>[run].name</code> to load its structures</p></div>
       ) : stagesQ.isError ? (
@@ -104,7 +163,11 @@ export function GeometryWidget() {
       ) : framesQ.isError ? (
         <div className="ws-empty"><p>could not load {stage} frames</p></div>
       ) : (
-        <StructureView structure={structure} />
+        <StructureView
+          structure={structure}
+          selected={picking ? picked : []}
+          onToggleAtom={picking ? toggleAtom : undefined}
+        />
       )}
     </div>
   )

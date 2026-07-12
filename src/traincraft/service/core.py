@@ -267,6 +267,78 @@ def patch_config(config_path: str | Path, updates: dict) -> dict:
     return {"saved": result["valid"], "toml": text, **result}
 
 
+def set_constraints(
+    config_path: str | Path,
+    *,
+    indices: list[int] | None = None,
+    elements: list[str] | None = None,
+    fragments: list[int] | None = None,
+    below_z: float | None = None,
+) -> dict:
+    """Upsert (or clear) the geometry ``constraints`` transform in the config.
+
+    This is how the workbench's atom picker freezes atoms: pass the selected
+    ``indices`` (and/or ``elements``/``fragments``/``below_z``) and they land in a
+    ``[[geometry.transforms]]`` block with ``type = "constraints"`` on the seed
+    geometry. An existing constraints block is rewritten in place — comments and
+    every *other* transform survive (tomlkit) — otherwise one is appended. Passing
+    no selector removes the block (the picker's "clear"). Validated and only
+    written when valid; returns ``{saved, toml, ...}`` like the other editors.
+    """
+    import tomlkit
+
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"no config file at {path}")
+
+    selectors: dict = {}
+    if indices:
+        selectors["indices"] = [int(i) for i in indices]
+    if elements:
+        selectors["elements"] = [str(e) for e in elements]
+    if fragments:
+        selectors["fragments"] = [int(f) for f in fragments]
+    if below_z is not None:
+        selectors["below_z"] = float(below_z)
+
+    doc = tomlkit.parse(path.read_text())
+    geom = doc.get("geometry")
+    if geom is None:
+        raise FileNotFoundError("config has no [geometry] section to constrain")
+    transforms = geom.get("transforms")
+
+    existing = next(
+        (i for i, t in enumerate(transforms or []) if t.get("type") == "constraints"),
+        None,
+    )
+
+    if not selectors:
+        if existing is not None:
+            del transforms[existing]
+    elif existing is not None:
+        block = transforms[existing]
+        for key in ("indices", "elements", "fragments", "below_z"):
+            if key in block:
+                del block[key]
+        for key, value in selectors.items():
+            block[key] = value
+    else:
+        if transforms is None:
+            geom["transforms"] = tomlkit.aot()
+            transforms = geom["transforms"]
+        block = tomlkit.table()
+        block["type"] = "constraints"
+        for key, value in selectors.items():
+            block[key] = value
+        transforms.append(block)
+
+    text = tomlkit.dumps(doc)
+    result = validate_config_text(text)
+    if result["valid"]:
+        _write_atomic(path, text)
+    return {"saved": result["valid"], "toml": text, **result}
+
+
 def _write_atomic(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text)

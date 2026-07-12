@@ -233,6 +233,31 @@ def test_patch_config_preserves_comments(config_file):
     assert "temperature = 450.0" in config_file.read_text()  # file untouched
 
 
+def test_set_constraints_upsert_and_clear(config_file):
+    # append a constraints transform for the picked atoms
+    out = core.set_constraints(config_file, indices=[0, 3, 5])
+    assert out["saved"] is True
+    text = config_file.read_text()
+    assert text.startswith("# my workspace")  # comments preserved
+    assert 'type = "constraints"' in text and "indices = [0, 3, 5]" in text
+
+    # a second call rewrites the same block in place (no duplicate), swapping
+    # the selector and dropping the old one
+    out = core.set_constraints(config_file, below_z=6.0)
+    text = config_file.read_text()
+    assert text.count('type = "constraints"') == 1
+    assert "below_z = 6.0" in text and "indices" not in text
+
+    # empty selection clears the block
+    core.set_constraints(config_file)
+    assert 'type = "constraints"' not in config_file.read_text()
+
+
+def test_set_constraints_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        core.set_constraints(tmp_path / "nope.toml", indices=[0])
+
+
 # --- HTTP app (needs fastapi) ------------------------------------------------
 
 def _client(runs_root, config_path=None):
@@ -280,6 +305,12 @@ def test_http_config_endpoints(runs_root, config_file):
     put = client.put("/config", json={"toml": got["toml"]}).json()
     assert put["saved"] is True
 
+    con = client.post("/config/constraints", json={"indices": [1, 2]}).json()
+    assert con["saved"] is True
+    assert 'type = "constraints"' in client.get("/config").json()["toml"]
+    client.post("/config/constraints", json={})  # clear
+    assert 'type = "constraints"' not in client.get("/config").json()["toml"]
+
 
 # --- MCP server (needs mcp) --------------------------------------------------
 
@@ -294,5 +325,5 @@ def test_mcp_tools_mirror_core(runs_root):
     assert tools == {
         "list_runs", "run_status", "quality_report", "stage_manifest",
         "list_frame_stages", "frames",
-        "validate_config", "read_config", "patch_config", "submit_run",
+        "validate_config", "read_config", "patch_config", "set_constraints", "submit_run",
     }

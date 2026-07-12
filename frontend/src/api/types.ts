@@ -64,6 +64,14 @@ export interface ConfigRead {
   toml: string
 }
 
+/** POST /config/constraints — freeze atoms via the geometry constraints transform. */
+export interface ConstraintSelection {
+  indices?: number[]
+  elements?: string[]
+  fragments?: number[]
+  below_z?: number
+}
+
 /** PUT /config and POST /config/patch — validation result + whether it landed. */
 export interface ConfigWriteResult extends ValidationResult {
   saved: boolean

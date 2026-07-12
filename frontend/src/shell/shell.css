@@ -205,6 +205,13 @@
 .ws-stepper button:disabled { opacity: 0.4; cursor: default; }
 .ws-seg button:disabled { opacity: 0.4; cursor: default; }
 
+.ws-mini {
+  font: inherit; font-size: 12px; cursor: pointer; color: var(--text-dim);
+  background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px;
+}
+.ws-mini:hover:not(:disabled) { color: var(--text-h); border-color: var(--accent); }
+.ws-mini:disabled { opacity: 0.4; cursor: default; }
+
 .ws-node { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; }
 .ws-node-hit { cursor: pointer; }
 .ws-node-sel { stroke-width: 2.5; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent)); }

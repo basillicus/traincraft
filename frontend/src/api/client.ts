@@ -2,6 +2,7 @@ import type {
   ChemiscopeDataset,
   ConfigRead,
   ConfigWriteResult,
+  ConstraintSelection,
   FrameStage,
   QualityReport,
   RunDetail,
@@ -75,6 +76,10 @@ export const patchConfig = (updates: Record<string, unknown>) =>
 
 export const validateConfig = (toml: string) =>
   fetchJson<ValidationResult>('/config/validate', json('POST', { toml }))
+
+/** Freeze atoms (upsert the geometry constraints transform); empty body clears. */
+export const setConstraints = (sel: ConstraintSelection) =>
+  fetchJson<ConfigWriteResult>('/config/constraints', json('POST', sel))
 
 /** Start the pipeline for a server-side config file; returns immediately. */
 export const submitRun = (configPath: string, force = false) =>

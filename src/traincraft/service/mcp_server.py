@@ -106,6 +106,23 @@ def create_mcp(outdir: str | Path = "runs", config_path: str | Path | None = Non
         return core.patch_config(config_path, updates)
 
     @server.tool()
+    def set_constraints(
+        indices: list[int] | None = None,
+        elements: list[str] | None = None,
+        fragments: list[int] | None = None,
+        below_z: float | None = None,
+    ) -> dict:
+        """Freeze atoms in the seed geometry by upserting the constraints
+        transform (indices | elements | fragments | below_z, OR-ed). Rewrites the
+        existing block in place, preserving other transforms and comments; call
+        with no selector to clear. Prefer this over hand-editing transforms."""
+        if config_path is None:
+            raise FileNotFoundError("the server was started without a config file")
+        return core.set_constraints(
+            config_path, indices=indices, elements=elements, fragments=fragments, below_z=below_z
+        )
+
+    @server.tool()
     def submit_run(config_path: str, force: bool = False) -> dict:
         """Start the pipeline for a config FILE PATH (Slurm if configured, else a
         detached local process) and return immediately. Confirm with the user
