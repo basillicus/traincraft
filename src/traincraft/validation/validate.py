@@ -272,7 +272,7 @@ def _write_report(report: dict, out_dir) -> Path:
     return report_path
 
 
-# --- validation science: NVE stability probe (+ spectra) -----------------------
+# --- validation science: NVE stability probe + MD spectra ----------------------
 
 def _stability_probes(frames, calc_cfg, scfg) -> dict:
     """NVE-probe the first ``n_structures`` frames; fold to worst-case metrics."""
@@ -301,14 +301,139 @@ def _stability_probes(frames, calc_cfg, scfg) -> dict:
     return {"config": scfg.model_dump(), "probes": probes, "metrics": metrics}
 
 
+def _load_two_column(path, what: str) -> np.ndarray:
+    """A ``freq_cm1 intensity`` file (reference spectrum, enhancement profile)."""
+    try:
+        data = np.loadtxt(path, ndmin=2)
+    except Exception as exc:
+        raise ValueError(f"could not read {what} {path}: {exc}") from exc
+    if data.shape[1] < 2:
+        raise ValueError(f"{what} {path} needs two columns (freq_cm1, intensity)")
+    return data[:, :2]
+
+
+def _spectra_probe(frames, calc_cfg, cfg, out_dir) -> dict:
+    """Production MD from the first reference frame -> reconstructed spectra.
+
+    Writes each spectrum as a two-column ``.dat`` under ``out_dir`` plus one
+    ``spectra.json`` (parameters, peak tables, metrics) — O(1) files. Returns
+    ``{"detail", "metrics"}``; a reference-compared spectrum contributes a
+    ``<name>_spectral_error`` metric.
+    """
+    from . import spectra as sp
+    from .dynamics import run_probe_md
+
+    which = set(cfg.which)
+    capture = tuple(
+        prop for prop, needed_by in
+        (("dipole", {"ir", "sfg"}), ("polarizability", {"raman", "sfg"}))
+        if needed_by & which
+    )
+    driver = make_calculator(calc_cfg)
+    prop_calc = make_calculator(cfg.calculator) if cfg.calculator is not None else driver
+
+    series = run_probe_md(
+        frames[0].to_ase(with_properties=False), driver,
+        temperature=cfg.temperature, timestep=cfg.timestep,
+        equilibration_steps=cfg.equilibration_steps, steps=cfg.steps,
+        sample_every=cfg.sample_every,
+        prop_calc=prop_calc if capture else None, capture=capture, seed=0,
+    )
+    metrics: dict = {"spectra_md_aborted": 0.0 if series.completed else 1.0}
+    detail: dict = {
+        "config": cfg.model_dump(mode="json"),
+        "n_samples": len(series.energy),
+        "dt_fs": series.dt_fs,
+        "aborted_at": series.aborted_at,
+    }
+    lo, hi = cfg.freq_range
+    curves: dict[str, tuple] = {}  # file stem -> (freq, intensity)
+    primary: dict[str, tuple] = {}  # spectrum name -> curve compared to a reference
+
+    if series.completed:
+        if "vdos" in which:
+            nu, per = sp.vdos(
+                series.velocities, series.masses, series.dt_fs, symbols=series.symbols
+            )
+            primary["vdos"] = curves["vdos"] = (nu, per.pop("total"))
+            curves.update({f"vdos_{el}": (nu, y) for el, y in per.items()})
+        if "ir" in which:
+            nu, y = sp.ir_spectrum(series.dipole, series.dt_fs, cfg.temperature, qcf=cfg.qcf)
+            primary["ir"] = curves["ir"] = (nu, y)
+        if "raman" in which:
+            raman = sp.raman_spectra(
+                series.polarizability, series.dt_fs, cfg.temperature,
+                laser_wavelength=cfg.laser_wavelength, qcf=cfg.qcf,
+            )
+            nu = raman.pop("freq")
+            curves.update({f"raman_{name}": (nu, y) for name, y in raman.items()})
+            primary["raman"] = curves["raman_unpolarized"]
+            if cfg.enhancement_file:
+                profile = _load_two_column(cfg.enhancement_file, "enhancement_file")
+                gain = np.interp(nu, profile[:, 0], profile[:, 1])
+                curves.update({
+                    f"raman_{name}_enhanced": (nu, raman[name] * gain)
+                    for name in ("vv", "vh", "unpolarized")
+                })
+        if "sfg" in which:
+            sfg = sp.sfg_spectrum(
+                series.polarizability, series.dipole, series.dt_fs, cfg.temperature,
+                component=cfg.sfg_component, qcf=cfg.qcf,
+            )
+            nu = sfg.pop("freq")
+            curves.update({f"sfg_{name}": (nu, y) for name, y in sfg.items()})
+            primary["sfg"] = curves["sfg_im"]
+
+        for name, ref_path in cfg.reference.items():
+            ref = _load_two_column(ref_path, f"reference[{name}]")
+            nu, y = primary[name]
+            similarity = sp.spectral_similarity(
+                nu, y, ref[:, 0], ref[:, 1], lo=lo, hi=hi, sigma=cfg.broadening
+            )
+            metrics[f"{name}_spectral_error"] = 1.0 - similarity
+
+    detail["peaks"] = {
+        name: sp.find_peaks(nu[(nu >= lo) & (nu <= hi)], y[(nu >= lo) & (nu <= hi)])[:10]
+        for name, (nu, y) in primary.items()
+    }
+    detail["metrics"] = metrics
+
+    if out_dir is not None:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for stem, (nu, y) in curves.items():
+            mask = (nu >= lo) & (nu <= hi)
+            np.savetxt(
+                out_dir / f"{stem}.dat",
+                np.column_stack([nu[mask], y[mask]]),
+                header="freq_cm1 intensity",
+            )
+        detail["files"] = sorted(f"{stem}.dat" for stem in curves)
+        if cfg.save_series:
+            arrays = {
+                "time_fs": series.time_fs, "energy": series.energy,
+                "temperature": series.temperature, "velocities": series.velocities,
+                "masses": series.masses,
+            }
+            for key in ("dipole", "polarizability"):
+                if (value := getattr(series, key)) is not None:
+                    arrays[key] = value
+            np.savez_compressed(out_dir / "series.npz", **arrays)
+        (out_dir / "spectra.json").write_text(json.dumps(detail, indent=2))
+
+    return {"detail": detail, "metrics": metrics}
+
+
 def run_validation_science(frames, calc_cfg, cfg, *, out_dir=None) -> ValidationResult:
     """Parity plus the configured physics probes, folded into one report.
 
-    Runs ``run_validation`` (parity), then the NVE stability probe when
-    ``cfg.stability`` is set; probe metrics join the flat ``metrics`` dict and
-    thresholds are applied once over the union, so ``nve_*`` names threshold
-    exactly like parity metrics. A probe that aborts is a *result*
-    (``nve_aborted = 1``), not an exception.
+    Runs ``run_validation`` (parity), then the NVE stability probe
+    (``cfg.stability``) and the MD spectra reconstruction (``cfg.spectra``,
+    artifacts under ``<out_dir>/spectra/``); probe metrics join the flat
+    ``metrics`` dict and thresholds are applied once over the union, so
+    ``nve_*`` / ``*_spectral_error`` names threshold exactly like parity
+    metrics. A probe whose MD aborts is a *result* (``nve_aborted = 1``,
+    ``spectra_md_aborted = 1``), not an exception.
     """
     parity_cfg = cfg.model_copy(update={"thresholds": {}}) if cfg.thresholds else cfg
     result = run_validation(frames, calc_cfg, parity_cfg, out_dir=None)
@@ -318,6 +443,15 @@ def run_validation_science(frames, calc_cfg, cfg, *, out_dir=None) -> Validation
         stability = _stability_probes(frames, calc_cfg, cfg.stability)
         report["stability"] = stability
         result.metrics.update(stability["metrics"])
+        report["metrics"] = result.metrics
+
+    if cfg.spectra is not None:
+        spectra = _spectra_probe(
+            frames, calc_cfg, cfg.spectra,
+            Path(out_dir) / "spectra" if out_dir is not None else None,
+        )
+        report["spectra"] = spectra["detail"]
+        result.metrics.update(spectra["metrics"])
         report["metrics"] = result.metrics
 
     checks, passed = _apply_thresholds(result.metrics, cfg.thresholds)
