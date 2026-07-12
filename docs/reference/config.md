@@ -633,3 +633,41 @@ thresholds = { forces_rmse = 0.05, energy_mae_per_atom = 0.005 }
 A frame whose energy/forces prediction fails is skipped and recorded (same
 philosophy as `[labeling]`'s `on_error="skip"`); optional properties the model
 cannot produce are dropped per property without voiding the frame.
+
+---
+
+## `[orchestration]`
+
+How the pipeline executes — `local` (default, in-process) or `slurm`
+(each stage a dependency-chained batch job). Full guide:
+[Run on HPC](../how-to/hpc.md).
+
+```toml
+[orchestration]
+engine = "slurm"
+
+[orchestration.slurm]
+profile = "leonardo"        # base: ~/.traincraft/clusters/leonardo.toml (inline keys win)
+host = "leonardo"           # SSH alias → submit/monitor from your laptop or VM
+remote_root = "$SCRATCH/traincraft-runs"   # run dir root on the cluster (expands remotely)
+
+[orchestration.slurm.stages.label]
+partition = "dcgp_usr_prod"
+nodes = 2
+ntasks = 224
+shards = 8                  # label as a job array of 8 shard tasks + a merge job
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `profile` | — | Saved cluster profile used as the base config |
+| `host` | — | SSH alias of the login node; unset = you are already on it |
+| `remote_root` | — | Base dir for run dirs on the cluster (required with `host`); `$VAR`/`~` expand on the *remote* shell |
+| `account`, `runtime`, `mpi`, `sif_dir`, `modules`, `binds`, … | | See [Run on HPC](../how-to/hpc.md) |
+| `stages.<name>.*` | | Per-stage resources (`partition`, `nodes`, `ntasks`, `gpus`, `time`, `mem`, `image`, …) |
+| `stages.label.shards` | — | Split labeling into N array tasks (each with the label stage's resources) plus a merge job; execution-only — never invalidates the label cache |
+| `stages.label_merge.*` | 1 node, core image | Resources for the merge job |
+
+With `host` set, the local run dir is a **mirror**: submission events, rendered
+scripts, and state pulled by [`traincraft watch`](cli.md#traincraft-watch). The
+cluster's run dir at `remote_root/<run.name>` is where the jobs read and write.

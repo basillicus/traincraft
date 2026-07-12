@@ -130,6 +130,86 @@ def _compute(atoms, calc, calc_cfg, extra_props: list[str]) -> dict:
     return props
 
 
+def merge_shard_labels(
+    frames: list[Structure], calc_cfg, *, out_dir
+) -> tuple[list[Structure], dict]:
+    """Assemble sharded labeling results for ``frames``; never computes.
+
+    Shard jobs (``label_frames`` into ``shard_XX/`` dirs — one single-writer
+    dir each) leave per-shard journals; this walks the input frames in order,
+    takes journal hits by fingerprint, and records misses as failures with the
+    error recovered from the shard's receipts. A miss is *not* recomputed here
+    — the merge runs in a small allocation, and the retry path is rerunning
+    the failed shards (their journals make that incremental). Returns
+    ``(labeled, manifest)`` and writes ``manifest.json``.
+    """
+    out_dir = Path(out_dir)
+    extra_props = list(getattr(calc_cfg, "properties", []) or [])
+    level = _level_of_theory(calc_cfg)
+
+    shard_dirs = sorted(d for d in out_dir.glob("shard_*") if d.is_dir())
+    if not shard_dirs:
+        raise RuntimeError(f"no shard_* dirs under {out_dir}; did the shard jobs run?")
+    cache: dict[str, Structure] = {}
+    errors: dict[str, str] = {}
+    for d in shard_dirs:
+        cache.update(_journal_cache(d))
+        receipts = d / RECEIPTS_NAME
+        if not receipts.exists():
+            continue
+        for line in receipts.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("status") == "failed":
+                errors[rec.get("fp")] = rec.get("error", "unknown")
+            elif rec.get("status") == "ok":  # a later retry succeeded
+                errors.pop(rec.get("fp"), None)
+
+    labeled: list[Structure] = []
+    failures: list[dict] = []
+    for i, s in enumerate(frames):
+        fp = _fingerprint(s, level, extra_props)
+        hit = cache.get(fp)
+        if hit is not None:
+            labeled.append(hit.copy())
+        else:
+            failures.append(
+                {
+                    "frame": i,
+                    "error": errors.get(
+                        fp, "missing from every shard journal (shard job incomplete?)"
+                    ),
+                }
+            )
+    if frames and not labeled:
+        raise RuntimeError(
+            f"no shard produced a single labeled frame out of {len(frames)} "
+            f"(first error: {failures[0]['error']})"
+        )
+
+    manifest = {
+        "level_of_theory": level,
+        "calculator": calc_cfg.type,
+        "properties": ["energy", "forces", "stress", *extra_props],
+        "n_frames": len(labeled),
+        "n_attempted": len(frames),
+        "n_failed": len(failures),
+        "n_reused": 0,
+        "n_shards": len(shard_dirs),
+        "failures": failures,
+        "origin": "dft_labeled",
+        "files": {
+            "receipts": f"shard_*/{RECEIPTS_NAME}",
+            "journal": f"shard_*/{JOURNAL_NAME}",
+            "quarantine": f"shard_*/{QUARANTINE_NAME}",
+        },
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return labeled, manifest
+
+
 def label_frames(
     frames: list[Structure], calc_cfg, *, out_dir=None, on_error: str = "skip"
 ) -> list[Structure]:

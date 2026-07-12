@@ -126,6 +126,17 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   variants (stochastic builders get derived seeds); `smiles` with
   `n_conformers > 1` and `file` with `index = ":"` also yield several seeds.
   Every seed is sampled and the candidates pooled before selection.
+- **HPC from here (SSH mode):** if the cluster profile
+  (`~/.traincraft/clusters/<name>.toml`) has `host` (SSH alias) +
+  `remote_root`, `traincraft submit` works from this machine: the run lives at
+  `remote_root/<run.name>` on the cluster, the local run dir is a mirror.
+  Follow with `traincraft watch <config> [--once]` (also catches jobs the
+  queue killed: OOM/timeout). Status may show stages as `queued`.
+- **Sharded DFT labeling:** set `shards = N` on
+  `[orchestration.slurm.stages.label]` → label runs as an N-task job array
+  (round-robin frames, per-shard resume journals) + a merge job. Retry failed
+  frames by resubmitting; the journals make reruns incremental. Changing
+  `shards` never invalidates the label cache.
 
 ## 📂 Outputs (under `runs/<run.name>/`)
 
@@ -169,6 +180,9 @@ traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
 pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
                                             # (geometry|sample|select|label|dataset|train|validate)
+traincraft submit <file> [--dry-run]        # Slurm: render + submit dependency-chained jobs
+                                            # (over ssh when the profile sets `host`)
+traincraft watch <file|run-dir> [--once]    # follow a submitted run; exit 0/1/3
 traincraft runs [outdir] [--json]           # list all runs + status (default outdir: runs/)
 traincraft status <run-dir> [--json]        # per-stage status of one run (live label progress)
 ```

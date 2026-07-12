@@ -172,6 +172,23 @@ Deliverables
   aims.x`/`pw.x`. `traincraft submit CONFIG [--dry-run]`; `examples/19` (Leonardo,
   apptainer+pmix), `examples/20` (LUMI, native+cray_shasta).
 - ✅ Command-injection plumbing so `dft.py`/`mace` are container-agnostic.
+- ✅ **SSH remote submission** — cluster profiles gained `host` (SSH alias) +
+  `remote_root`: `traincraft submit` works from a laptop/VM; the run lives at
+  `remote_root/<run.name>` on the cluster (resolved config snapshot + input
+  files shipped), the local run dir is a mirror. The `Transport` seam
+  (`orchestration/transport.py`) is the future multi-cluster hook.
+- ✅ **Job-state tracking + `traincraft watch`** — per-stage `submitted` events
+  with job ids (`status` shows `queued`); the watch loop polls `sacct`, ingests
+  remote events/receipts into the mirror, and records queue-level deaths
+  (OOM/timeout/cancel) the stage process never logged. Re-entrant, no daemon.
+- ✅ **Sharded labeling** — `stages.label.shards = N` renders a Slurm job array
+  (`stage label --shard I:N`, per-shard single-writer journal dirs) + a merge
+  job (`--merge-shards`: assembles by fingerprint, never recomputes). Retry =
+  resubmit shards; execution-only config, never invalidates the label cache.
+- 🔜 Multi-cluster routing (label on cluster A, train on cluster B) + rsync data
+  movement between clusters — per-stage `cluster =` referencing profiles, one
+  `Transport` per cluster, cross-cluster advance in the watch pass. PSI/J only
+  if a non-Slurm scheduler ever appears.
 - 🔜 DFT multi-node verified on a real cluster (PMIx launch + UCX transport on an
   IB cluster; `native`+cray-mpich on Cray). `TODO(site)` markers in the `.def`s for
   target-arch and the MKL link line.

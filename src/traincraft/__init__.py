@@ -21,7 +21,7 @@ from .core import (
 )
 from .datasets import Dataset, read_frames, write_frames
 from .geometry import build_geometries, build_geometry
-from .labeling import label_frames
+from .labeling import label_frames, merge_shard_labels
 from .orchestration import run_pipeline
 from .sampling import run_sampling
 from .selection import run_funnel
@@ -49,6 +49,7 @@ __all__ = [
     "loads_config",
     "make_calculator",
     "make_rng",
+    "merge_shard_labels",
     "read_frames",
     "register",
     "run_funnel",

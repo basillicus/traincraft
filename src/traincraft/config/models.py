@@ -905,6 +905,10 @@ class SlurmStage(TCModel):
     extra_sbatch: list[str] = Field(default_factory=list)  # raw extra "#SBATCH ..." lines
     pre_commands: list[str] = Field(default_factory=list)  # shell lines before the exec
     env: dict[str, str] = Field(default_factory=dict)  # extra exports for this stage
+    # label stage only: split labeling into a Slurm job array of N shard tasks
+    # (each with THIS stage's resources) plus a small merge job. Execution-only
+    # config: changing it never invalidates the label stage's cache key.
+    shards: int | None = Field(default=None, ge=1)
 
 
 class SlurmConfig(TCModel):
@@ -913,6 +917,13 @@ class SlurmConfig(TCModel):
     # it, so a workflow moves between clusters by changing this one line. Resolved
     # by the loader before validation; recorded here for provenance.
     profile: str | None = None
+    # SSH alias of the cluster's login node (from ``~/.ssh/config``). When set,
+    # sbatch/sacct run over ssh and the run dir lives at ``remote_root/<run.name>``
+    # on the cluster; the local run dir becomes a mirror (scripts, pulled events).
+    host: str | None = None
+    # Base dir for run dirs on the cluster. Deliberately a plain str, not FsPath:
+    # "$SCRATCH"/"~" must expand on the REMOTE shell at submit, never locally.
+    remote_root: str | None = None
     account: str | None = None
     sif_dir: FsPath = "."  # directory holding the .sif images
     modules: list[str] = Field(default_factory=list)  # `module load` names
@@ -935,6 +946,12 @@ class SlurmConfig(TCModel):
     pre_commands: list[str] = Field(default_factory=list)  # shell lines before every exec
     env: dict[str, str] = Field(default_factory=dict)  # global exports
     stages: dict[str, SlurmStage] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _remote_needs_root(self) -> SlurmConfig:
+        if self.host and not self.remote_root:
+            raise ValueError("[orchestration.slurm] 'host' requires 'remote_root'")
+        return self
 
 
 class OrchestrationConfig(TCModel):

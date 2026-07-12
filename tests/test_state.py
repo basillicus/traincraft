@@ -82,10 +82,12 @@ def test_run_status_failed_and_recovered(tmp_path):
     assert st["status"] == "failed"
     assert "boom" in st["stages"]["geometry"]["error"]
 
-    # a successful rerun supersedes the failure
+    # a successful rerun supersedes the failure — including its error text
     log_event(tmp_path, "geometry", "start")
     log_event(tmp_path, "geometry", "done", n_frames=1)
-    assert run_status(tmp_path)["status"] == "completed"
+    st = run_status(tmp_path)
+    assert st["status"] == "completed"
+    assert "error" not in st["stages"]["geometry"]
 
 
 def test_run_status_label_progress_from_receipts(tmp_path):
@@ -100,6 +102,50 @@ def test_run_status_label_progress_from_receipts(tmp_path):
     (receipts / "receipts.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
 
     st = run_status(tmp_path)
+    assert st["stages"]["label"]["progress"] == {"n_done": 3, "n_failed": 1}
+
+
+def test_submitted_event_reads_as_queued(tmp_path):
+    log_event(tmp_path, "run", "start", engine="slurm", stages=["geometry", "sample"])
+    log_event(tmp_path, "geometry", "submitted", job_id="101", host="leonardo")
+    log_event(tmp_path, "sample", "submitted", job_id="102", host="leonardo")
+
+    st = run_status(tmp_path)
+    assert st["status"] == "queued"
+    assert st["stages"]["geometry"]["state"] == "queued"
+    assert st["stages"]["geometry"]["job_id"] == "101"
+
+
+def test_start_keeps_job_id_from_submitted(tmp_path):
+    log_event(tmp_path, "run", "start", engine="slurm", stages=["geometry"])
+    log_event(tmp_path, "geometry", "submitted", job_id="101")
+    log_event(tmp_path, "geometry", "start")
+
+    st = run_status(tmp_path)
+    assert st["status"] == "running"
+    geo = st["stages"]["geometry"]
+    assert geo["state"] == "running"
+    assert geo["job_id"] == "101"  # accumulated, not replaced
+    assert geo["started"] is not None
+
+    log_event(tmp_path, "geometry", "done", n_frames=1)
+    assert run_status(tmp_path)["status"] == "completed"
+
+
+def test_label_progress_sums_shard_receipts(tmp_path):
+    log_event(tmp_path, "run", "start", engine="slurm", stages=["label"])
+    log_event(tmp_path, "label", "submitted", job_id="7")  # sharded: no start yet
+    for shard, statuses in enumerate([("ok", "ok"), ("ok", "failed")]):
+        d = tmp_path / "labeled_dft" / f"shard_{shard:02d}"
+        d.mkdir(parents=True)
+        lines = [
+            {"ts": "2099-01-01T00:00:00+00:00", "i": i, "status": s}
+            for i, s in enumerate(statuses)
+        ]
+        (d / "receipts.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+
+    st = run_status(tmp_path)
+    assert st["stages"]["label"]["state"] == "queued"
     assert st["stages"]["label"]["progress"] == {"n_done": 3, "n_failed": 1}
 
 

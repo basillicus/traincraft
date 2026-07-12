@@ -40,6 +40,18 @@ def loads_config(text: str) -> TrainCraftConfig:
     return TrainCraftConfig.model_validate(plain)
 
 
+def dumps_config(cfg: TrainCraftConfig) -> str:
+    """Serialize a validated config back to TOML text.
+
+    ``exclude_none`` is load-bearing: TOML has no null, and the models treat
+    "key absent" and "key = None" identically. Defaults are NOT excluded —
+    the discriminated unions' ``type`` fields are Literal defaults and must
+    survive the round-trip.
+    """
+    plain = cfg.model_dump(mode="json", exclude_none=True)
+    return tomlkit.dumps(plain)
+
+
 def _clusters_dir() -> Path:
     raw = os.environ.get("TRAINCRAFT_CLUSTERS_DIR", _DEFAULT_CLUSTERS_DIR)
     return Path(os.path.expandvars(os.path.expanduser(raw)))

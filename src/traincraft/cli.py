@@ -52,6 +52,7 @@ _console = Console()
 _STATUS_STYLE = {
     "completed": "green",
     "running": "yellow",
+    "queued": "magenta",
     "failed": "bold red",
     "partial": "cyan",
     "empty": "dim",
@@ -60,6 +61,7 @@ _STAGE_STYLE = {
     "done": "green",
     "cached": "dim green",
     "running": "yellow",
+    "queued": "magenta",
     "failed": "bold red",
     "pending": "dim",
 }
@@ -184,11 +186,20 @@ def stage(
     name: str = typer.Argument(..., help=f"one of: {', '.join(STAGE_ORDER)}"),
     config: Path = typer.Argument(..., exists=True, readable=True, help="the .toml to use"),
     force: bool = typer.Option(False, "--force", help="recompute even if the artifact exists"),
+    shard: str = typer.Option(
+        None, "--shard", metavar="I:N",
+        help="label only: this task labels the I-th of N frame shards",
+    ),
+    merge_shards: bool = typer.Option(
+        False, "--merge-shards", help="label only: assemble shard results into the artifact"
+    ),
 ) -> None:
     """Run one pipeline stage standalone; upstream artifacts come from disk.
 
     This is what the Slurm executor dispatches as separate jobs — and how you
-    train or validate against artifacts you already have.
+    train or validate against artifacts you already have. Sharded labeling
+    ([cyan]--shard I:N[/] per task, then one [cyan]--merge-shards[/]) is what
+    a `shards = N` label stage renders as a job array.
 
     [b]Example — train on an existing dataset[/]
 
@@ -196,8 +207,16 @@ def stage(
       [cyan]pixi run -e mace traincraft stage train my_run.toml[/]
     """
     _setup_logging()
+    parsed_shard = None
+    if shard is not None:
+        try:
+            i, n = (int(x) for x in shard.split(":"))
+            parsed_shard = (i, n)
+        except ValueError:
+            typer.echo(f"--shard must look like 'I:N' (got {shard!r})")
+            raise typer.Exit(code=2) from None
     cfg = load_config(config)
-    frames = run_stage(name, cfg, force=force)
+    frames = run_stage(name, cfg, force=force, shard=parsed_shard, merge_shards=merge_shards)
     typer.echo(f"stage '{name}': {len(frames)} frames")
 
 
@@ -229,6 +248,49 @@ def submit(
         dep = f" after {job.depends_on}" if job.depends_on else ""
         jid = f" (job {job.job_id})" if job.job_id else ""
         typer.echo(f"  {job.stage}{dep}: {job.script}{jid}")
+    if not dry_run and cfg.orchestration.slurm.host:
+        typer.echo(f"follow it with: traincraft watch {config}")
+
+
+_WATCH_EXIT = {"completed": 0, "failed": 1, "in-progress": 3}
+
+
+@app.command(rich_help_panel=_RUN)
+def watch(
+    target: Path = typer.Argument(
+        ..., exists=True, help="the submitted .toml, or the run directory itself"
+    ),
+    interval: float = typer.Option(60.0, "--interval", help="seconds between polls"),
+    once: bool = typer.Option(False, "--once", help="one pass: refresh state, then exit"),
+) -> None:
+    """Follow a submitted Slurm run until it finishes (Ctrl-C is safe).
+
+    Polls the scheduler (over ssh when the cluster profile has a [cyan]host[/]),
+    pulls the run's remote events + labeling receipts into the local run dir,
+    and records queue-level deaths (OOM, timeout, cancel) that the stage
+    process itself never got to log. Re-entrant: run it again any time.
+
+    Exit code: 0 completed, 1 failed, 3 still in progress (with --once).
+
+    [b]Example[/]
+
+    \b
+      [cyan]traincraft watch my_run.toml --interval 120[/]
+    """
+    from .orchestration.watch import watch as watch_run
+
+    _setup_logging()
+    if target.is_dir():
+        run_dir = target
+    else:
+        cfg = load_config(target)
+        run_dir = Path(cfg.run.outdir) / cfg.run.name
+    try:
+        outcome = watch_run(run_dir, interval=interval, once=once, echo=_console.print)
+    except ValueError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=1) from exc
+    raise typer.Exit(code=_WATCH_EXIT.get(outcome, 1))
 
 
 # --- 3 · inspect ---------------------------------------------------------------
