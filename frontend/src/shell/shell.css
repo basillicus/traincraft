@@ -188,6 +188,23 @@
   border: 1px solid var(--border); border-radius: 8px;
 }
 
+/* 3Dmol structure viewer — transparent canvas so it inherits the theme bg */
+.ws-viewer {
+  position: relative; width: 100%; flex: 1; min-height: 0;
+  background-color: var(--bg-raised);
+  border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+}
+.ws-viewer canvas { border-radius: 8px; }
+
+.ws-stepper { display: inline-flex; align-items: center; gap: 6px; }
+.ws-stepper .num { font-family: var(--mono); font-size: 12px; color: var(--text-dim); min-width: 44px; text-align: center; }
+.ws-stepper button {
+  font: inherit; font-size: 13px; line-height: 1; cursor: pointer; color: var(--text-dim);
+  background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px;
+}
+.ws-stepper button:disabled { opacity: 0.4; cursor: default; }
+.ws-seg button:disabled { opacity: 0.4; cursor: default; }
+
 .ws-node { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; }
 .ws-node-hit { cursor: pointer; }
 .ws-node-sel { stroke-width: 2.5; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent)); }

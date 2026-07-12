@@ -1,6 +1,8 @@
 import type {
+  ChemiscopeDataset,
   ConfigRead,
   ConfigWriteResult,
+  FrameStage,
   QualityReport,
   RunDetail,
   RunEvent,
@@ -45,6 +47,16 @@ export const getEvents = (name: string) =>
 
 export const getReport = (name: string) =>
   fetchJson<QualityReport>(`/runs/${encodeURIComponent(name)}/report`)
+
+/** Which data stages of a run have frames on disk (funnel order). */
+export const getFrameStages = (name: string) =>
+  fetchJson<FrameStage[]>(`/runs/${encodeURIComponent(name)}/frame-stages`)
+
+/** One data stage's structures + properties as a chemiscope dataset. */
+export const getFrames = (name: string, stage: FrameStage) =>
+  fetchJson<ChemiscopeDataset>(
+    `/runs/${encodeURIComponent(name)}/frames?stage=${encodeURIComponent(stage)}`,
+  )
 
 const json = (method: string, body: unknown): RequestInit => ({
   method,

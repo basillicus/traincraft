@@ -71,6 +71,34 @@ export interface ConfigWriteResult extends ValidationResult {
   toml?: string
 }
 
+// --- frames (chemiscope dataset) — GET /runs/{name}/frames ------------------
+// The service emits chemiscope's own JSON so the same payload drives the
+// workbench viewers and opens directly on chemiscope.org.
+
+export type FrameStage = 'seeds' | 'candidates' | 'selected' | 'labeled'
+
+export interface ChemiscopeStructure {
+  size: number
+  names: string[]
+  x: number[]
+  y: number[]
+  z: number[]
+  /** row-major 3×3 cell [ax,ay,az, bx,by,bz, cx,cy,cz]; absent when aperiodic */
+  cell?: number[]
+}
+
+export interface ChemiscopeProperty {
+  target: 'structure' | 'atom'
+  values: Array<number | string>
+  units?: string
+}
+
+export interface ChemiscopeDataset {
+  meta: { name: string }
+  structures: ChemiscopeStructure[]
+  properties: Record<string, ChemiscopeProperty>
+}
+
 export interface QualityReport {
   n_frames: number
   n_compared: number
