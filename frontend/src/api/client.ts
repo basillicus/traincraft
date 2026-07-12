@@ -1,4 +1,12 @@
-import type { QualityReport, RunDetail, RunEvent, RunSummary } from './types'
+import type {
+  ConfigRead,
+  ConfigWriteResult,
+  QualityReport,
+  RunDetail,
+  RunEvent,
+  RunSummary,
+  ValidationResult,
+} from './types'
 
 const BASE = '/api'
 
@@ -12,8 +20,8 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`)
+async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, init)
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
     try {
@@ -37,3 +45,28 @@ export const getEvents = (name: string) =>
 
 export const getReport = (name: string) =>
   fetchJson<QualityReport>(`/runs/${encodeURIComponent(name)}/report`)
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+export const getConfig = () => fetchJson<ConfigRead>('/config')
+
+export const putConfig = (toml: string) =>
+  fetchJson<ConfigWriteResult>('/config', json('PUT', { toml }))
+
+/** Dotted-key updates, e.g. { "sampling.temperature": 400 } — comment-preserving. */
+export const patchConfig = (updates: Record<string, unknown>) =>
+  fetchJson<ConfigWriteResult>('/config/patch', json('POST', { updates }))
+
+export const validateConfig = (toml: string) =>
+  fetchJson<ValidationResult>('/config/validate', json('POST', { toml }))
+
+/** Start the pipeline for a server-side config file; returns immediately. */
+export const submitRun = (configPath: string, force = false) =>
+  fetchJson<{ run: string; dir: string; engine: string }>(
+    '/runs',
+    json('POST', { config_path: configPath, force }),
+  )

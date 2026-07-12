@@ -190,7 +190,8 @@ code {
   color: var(--busy);
 }
 
-.badge-partial {
+.badge-partial,
+.badge-queued {
   background: var(--warn-bg);
   color: var(--warn);
 }

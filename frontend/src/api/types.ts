@@ -2,8 +2,8 @@
 // src/traincraft/service/core.py. Keep in sync with the backend by hand until
 // we generate these from the OpenAPI schema.
 
-export type RunStatus = 'empty' | 'running' | 'failed' | 'completed' | 'partial'
-export type StageState = 'running' | 'done' | 'cached' | 'failed'
+export type RunStatus = 'empty' | 'queued' | 'running' | 'failed' | 'completed' | 'partial'
+export type StageState = 'queued' | 'running' | 'done' | 'cached' | 'failed'
 
 export interface RunSummary {
   name: string
@@ -49,6 +49,26 @@ export interface ThresholdCheck {
   value: number
   threshold: number
   passed: boolean
+}
+
+export interface ValidationResult {
+  valid: boolean
+  name: string | null
+  stages: string[]
+  errors: string | null
+}
+
+/** GET /config — the workspace config file the service fronts. */
+export interface ConfigRead {
+  path: string
+  toml: string
+}
+
+/** PUT /config and POST /config/patch — validation result + whether it landed. */
+export interface ConfigWriteResult extends ValidationResult {
+  saved: boolean
+  /** patch only: the patched text (returned even when invalid/unsaved) */
+  toml?: string
 }
 
 export interface QualityReport {

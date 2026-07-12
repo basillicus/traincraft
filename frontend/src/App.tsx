@@ -8,7 +8,7 @@ function App() {
           TrainCraft
         </Link>
         <nav>
-          <Link to="/">Runs</Link>
+          <Link to="/">Workbench</Link> <Link to="/runs">Runs</Link>
         </nav>
       </header>
       <main className="page">
