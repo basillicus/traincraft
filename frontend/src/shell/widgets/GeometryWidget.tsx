@@ -32,6 +32,7 @@ export function GeometryWidget() {
     queryKey: ['frame-stages', runName],
     queryFn: () => getFrameStages(runName),
     enabled: runName !== '',
+    refetchInterval: 5000,
   })
   const available = stagesQ.data ?? []
 
@@ -52,10 +53,12 @@ export function GeometryWidget() {
 
   const [frame, setFrame] = useState(0)
   const [picked, setPicked] = useState<number[]>([])
-  // Reset the frame and the atom picks when the set of frames changes.
+  const [constraintsErr, setConstraintsErr] = useState<string | null>(null)
+  // Reset the frame, the atom picks and any stale error when the frames change.
   useEffect(() => {
     setFrame(0)
     setPicked([])
+    setConstraintsErr(null)
   }, [runName, stage])
 
   const i = Math.min(frame, Math.max(nFrames - 1, 0))
@@ -70,17 +73,23 @@ export function GeometryWidget() {
   const [busy, setBusy] = useState(false)
   const freeze = async () => {
     setBusy(true)
+    setConstraintsErr(null)
     try {
       await setConstraints({ indices: [...picked].sort((a, b) => a - b) })
       setPicked([])
+    } catch (err) {
+      setConstraintsErr(err instanceof Error ? err.message : 'constraints update failed')
     } finally {
       setBusy(false)
     }
   }
   const clearConstraints = async () => {
     setBusy(true)
+    setConstraintsErr(null)
     try {
       await setConstraints({})
+    } catch (err) {
+      setConstraintsErr(err instanceof Error ? err.message : 'constraints update failed')
     } finally {
       setBusy(false)
     }
@@ -146,6 +155,7 @@ export function GeometryWidget() {
             clear constraints
           </button>
           <span className="hint">click atoms to select</span>
+          {constraintsErr && <span className="ws-bad-line">{constraintsErr}</span>}
         </div>
       )}
 

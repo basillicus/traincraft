@@ -56,6 +56,8 @@ export function WorkflowWidget() {
       const out = await submitRun(configPath)
       setSubmitState(`▶ ${out.run} (${out.engine})`)
       queryClient.invalidateQueries({ queryKey: ['runs'] })
+      queryClient.invalidateQueries({ queryKey: ['frame-stages'] })
+      queryClient.invalidateQueries({ queryKey: ['frames'] })
     } catch (err) {
       setSubmitState(`✗ ${err instanceof Error ? err.message : 'submit failed'}`)
     }
