@@ -89,4 +89,50 @@ events = [
 ]
 write_events("mgo-slab", events)
 
+# --- structure frames so the geometry + dataset (chemiscope) widgets have data.
+# The service reads these back with datasets.io.read_frames; writing them through
+# write_frames keeps the tc_-prefixed extxyz convention canonical. Needs ase +
+# traincraft importable (run under the service env, PYTHONPATH=src) — a bare run
+# still emits the event logs above.
+try:
+    import numpy as np
+    from ase import Atoms
+
+    from traincraft.core import Provenance, Structure
+    from traincraft.datasets.io import write_frames
+except ImportError as exc:
+    print(f"structure frames skipped ({exc}) — event logs only")
+else:
+    rng = np.random.default_rng(0)
+
+    def _cell(n_ti: int, n_o: int, rattle: float) -> Atoms:
+        # a small periodic box; exact chemistry is irrelevant, valid geometry is
+        cell = np.diag([7.6, 7.6, 9.5])
+        n = n_ti + n_o
+        pos = rng.random((n, 3)) @ cell + rng.normal(0, rattle, (n, 3))
+        return Atoms(symbols=["Ti"] * n_ti + ["O"] * n_o, positions=pos, cell=cell, pbc=True)
+
+    def _frames(n: int, origin: str, source: str, labeled: bool, rattle: float) -> list:
+        out = []
+        for i in range(n):
+            atoms = _cell(8, 16, rattle)
+            props: dict = {}
+            if labeled:
+                props["energy"] = -220.0 - 24 * i / max(n - 1, 1) + float(rng.normal(0, 0.3))
+                props["forces"] = rng.normal(0, 0.35, (len(atoms), 3))
+            out.append(Structure(atoms=atoms, properties=props,
+                                  provenance=Provenance(origin=origin, source=source)))
+        return out
+
+    ta = OUT / "tio2-anatase"
+    write_frames(ta / "structures" / "initial.extxyz", _frames(1, "generated", "builder:anatase", False, 0.0))
+    write_frames(ta / "candidates" / "candidates.extxyz", _frames(40, "ml_sampled", "md@300K", False, 0.25))
+    write_frames(ta / "selected" / "selected.extxyz", _frames(15, "ml_sampled", "fps", False, 0.25))
+    write_frames(ta / "labeled_dft" / "labeled.extxyz", _frames(25, "dft_labeled", "vasp", True, 0.25))
+
+    wa = OUT / "water-64"
+    write_frames(wa / "structures" / "initial.extxyz", _frames(1, "generated", "builder:water", False, 0.0))
+    write_frames(wa / "candidates" / "candidates.extxyz", _frames(30, "ml_sampled", "md@300K", False, 0.3))
+    print("wrote frames: tio2-anatase (seeds/candidates/selected/labeled), water-64 (seeds/candidates)")
+
 print(f"fixture runs at {OUT}")

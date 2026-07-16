@@ -1,69 +1,87 @@
-// Labeled frames — this widget IS chemiscope once wired: a property map and a
-// structure viewer over the same frames. Until a frames endpoint exists it
-// shows sample data behind the agreed segmented map|table toggle.
+// Labeled frames as the real chemiscope explorer: a property map linked to a 3D
+// structure viewer over one pipeline stage's frames. Same run-name + stage
+// plumbing as the Geometry widget, but it defaults to the labeled stage (the
+// finished dataset) and hands the whole chemiscope dataset to ChemiscopeView,
+// whose info panel replaces the old sample table. The run is the config's
+// [run].name.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getFrameStages, getFrames } from '../../api/client'
+import type { FrameStage } from '../../api/types'
+import { getValue } from '../../lib/toml'
+import { useWorkspace } from '../../state/workspace'
+import { ChemiscopeView } from './ChemiscopeView'
 
-const SAMPLE_FRAMES = [
-  { id: 0, formula: 'H128O64', energy: -931.24, fmax: 0.41, source: 'md@300K' },
-  { id: 1, formula: 'H128O64', energy: -930.87, fmax: 0.66, source: 'md@300K' },
-  { id: 2, formula: 'H128O64', energy: -931.02, fmax: 0.52, source: 'md@300K' },
-  { id: 3, formula: 'H128O64', energy: -929.75, fmax: 1.08, source: 'rattle' },
-  { id: 4, formula: 'H128O64', energy: -930.44, fmax: 0.73, source: 'rattle' },
-]
+const STAGES: FrameStage[] = ['seeds', 'candidates', 'selected', 'labeled']
 
 export function DatasetWidget() {
-  const [view, setView] = useState<'map' | 'table'>('table')
+  const { toml } = useWorkspace()
+  const runName = String(getValue(toml, 'run', 'name') ?? '').trim()
+
+  const stagesQ = useQuery({
+    queryKey: ['frame-stages', runName],
+    queryFn: () => getFrameStages(runName),
+    enabled: runName !== '',
+    refetchInterval: 5000,
+  })
+  const available = stagesQ.data ?? []
+
+  const [stage, setStage] = useState<FrameStage>('labeled')
+  // Prefer the finished dataset; fall back to the furthest stage the run reached.
+  useEffect(() => {
+    const avail = stagesQ.data ?? []
+    if (avail.length && !avail.includes(stage)) {
+      setStage(avail.includes('labeled') ? 'labeled' : avail[avail.length - 1])
+    }
+  }, [stagesQ.data, stage])
+
+  const framesQ = useQuery({
+    queryKey: ['frames', runName, stage],
+    queryFn: () => getFrames(runName, stage),
+    enabled: runName !== '' && available.includes(stage),
+  })
+  const ds = framesQ.data
+
   return (
     <div className="ws-fill">
       <div className="ws-toolbar">
         <span className="ws-seg">
-          <button className={view === 'map' ? 'active' : ''} onClick={() => setView('map')}>
-            map
-          </button>
-          <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>
-            table
-          </button>
+          {STAGES.map((s) => (
+            <button
+              key={s}
+              className={stage === s ? 'active' : ''}
+              disabled={!available.includes(s)}
+              title={available.includes(s) ? '' : 'not produced yet'}
+              onClick={() => setStage(s)}
+            >
+              {s}
+            </button>
+          ))}
         </span>
-        <span className="ws-chip">sample data</span>
+        {ds && <span className="ws-chip">{ds.structures.length} frames</span>}
       </div>
-      {view === 'table' ? (
-        <div className="ws-scroll">
-          <table className="data-table">
-            <thead>
-              <tr><th>#</th><th>formula</th><th>energy (eV)</th><th>fmax</th><th>source</th></tr>
-            </thead>
-            <tbody>
-              {SAMPLE_FRAMES.map((f) => (
-                <tr key={f.id}>
-                  <td className="num">{f.id}</td>
-                  <td>{f.formula}</td>
-                  <td className="num">{f.energy.toFixed(2)}</td>
-                  <td className="num">{f.fmax.toFixed(2)}</td>
-                  <td>{f.source}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+      {runName === '' ? (
+        <div className="ws-empty"><p>set <code>[run].name</code> to explore its frames</p></div>
+      ) : stagesQ.isError ? (
+        <div className="ws-empty"><p>service unreachable — start <code>traincraft serve</code></p></div>
+      ) : stagesQ.isPending ? (
+        <div className="ws-empty"><p className="hint">loading…</p></div>
+      ) : available.length === 0 ? (
+        <div className="ws-empty">
+          <p>no frames yet for <code>{runName}</code></p>
+          <p className="hint">submit the run ▶ — seeds appear first</p>
         </div>
-      ) : (
-        <svg viewBox="0 0 400 200" className="ws-canvas">
-          {SAMPLE_FRAMES.flatMap((_f, i) =>
-            Array.from({ length: 8 }, (_, j) => (
-              <circle
-                key={`${i}-${j}`}
-                cx={40 + ((i * 67 + j * 41) % 330)}
-                cy={30 + ((i * 43 + j * 29) % 140)}
-                r={3.5}
-                className="ws-map-dot"
-              />
-            )),
-          )}
-          <text x="200" y="192" textAnchor="middle" className="ws-svg-hint">
-            placeholder — chemiscope property map (map ↔ structure selection)
-          </text>
-        </svg>
-      )}
+      ) : framesQ.isError ? (
+        <div className="ws-empty"><p>could not load {stage} frames</p></div>
+      ) : framesQ.isPending ? (
+        <div className="ws-empty"><p className="hint">loading…</p></div>
+      ) : ds && ds.structures.length === 0 ? (
+        <div className="ws-empty"><p>no frames in {stage}</p></div>
+      ) : ds ? (
+        <ChemiscopeView key={`${runName}/${stage}`} dataset={ds} />
+      ) : null}
     </div>
   )
 }
