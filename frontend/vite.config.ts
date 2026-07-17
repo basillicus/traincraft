@@ -16,11 +16,11 @@ function chemiscopeRaw(): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        // Only answer the widget's fetch() (Sec-Fetch-Dest: empty). The same
-        // path with ?url is also requested by the module graph as an import —
-        // that one must reach vite and come back as `export default "<url>"`.
-        const isModuleReq = req.headers['sec-fetch-dest'] === 'script'
-        if (!isModuleReq && req.url && req.url.split('?')[0].endsWith('/chemiscope/dist/chemiscope.min.js')) {
+        // Only answer the bare path — the widget's raw-bytes fetch(). The
+        // same path *with* `?url` is the module-graph import and must reach
+        // vite, which answers it with `export default "<bare path>"`.
+        const [path, query] = (req.url ?? '').split('?')
+        if (!query && path.endsWith('/chemiscope/dist/chemiscope.min.js')) {
           res.setHeader('Content-Type', 'text/javascript')
           res.end(readFileSync(file))
           return

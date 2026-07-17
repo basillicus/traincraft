@@ -11,8 +11,8 @@
 //      jQuery on window first, from a sibling on-demand import.
 //   2. It's a UMD bundle that mutates its own exports (`$3Dmol.createViewer=…`).
 //      Imported as ESM, Vite's dep-prebundle makes those exports getter-only and
-//      the mutation throws, so we inject it as a plain <script> (its documented
-//      usage) via a `?url` asset and read the `window.Chemiscope` global.
+//      the mutation throws, so we fetch the raw bytes via a `?url` asset and
+//      indirect-eval them (script-tag semantics), reading `window.Chemiscope`.
 // jQuery + the 2.9 MB bundle are both fetched only when a Dataset widget mounts.
 
 import { useEffect, useRef, useState } from 'react'
@@ -71,10 +71,27 @@ function loadChemiscope(): Promise<ChemiscopeGlobal> {
   return chemiscopePromise
 }
 
-function numericPropCount(ds: ChemiscopeDataset): number {
-  return Object.values(ds.properties).filter(
-    (p) => p.target === 'structure' && p.values.every((v) => typeof v === 'number'),
-  ).length
+function numericProps(ds: ChemiscopeDataset): string[] {
+  return Object.keys(ds.properties).filter((k) => {
+    const p = ds.properties[k]
+    return p.target === 'structure' && p.values.every((v) => typeof v === 'number')
+  })
+}
+
+// The service emits index/n_atoms first so the map always has axes, but they
+// make a dull default plot. Start the map on physical properties when the
+// stage has them (chemiscope's settings panel still offers everything).
+const AXIS_PREFERENCE = ['energy_per_atom', 'fmax', 'energy']
+
+function defaultMapSettings(ds: ChemiscopeDataset): { map: object } | undefined {
+  const numeric = numericProps(ds)
+  const ranked = [
+    ...AXIS_PREFERENCE.filter((k) => numeric.includes(k)),
+    ...numeric.filter((k) => !AXIS_PREFERENCE.includes(k) && k !== 'index' && k !== 'n_atoms'),
+    ...numeric.filter((k) => k === 'index' || k === 'n_atoms'),
+  ]
+  if (ranked.length < 2) return undefined
+  return { map: { x: { property: ranked[0] }, y: { property: ranked[1] } } }
 }
 
 export function ChemiscopeView({ dataset }: { dataset: ChemiscopeDataset }) {
@@ -87,7 +104,7 @@ export function ChemiscopeView({ dataset }: { dataset: ChemiscopeDataset }) {
   const [loading, setLoading] = useState(true)
 
   // A map needs two numeric axes; without them show the structure viewer alone.
-  const hasMap = numericPropCount(dataset) >= 2
+  const hasMap = numericProps(dataset).length >= 2
 
   useEffect(() => {
     let cancelled = false
@@ -100,7 +117,7 @@ export function ChemiscopeView({ dataset }: { dataset: ChemiscopeDataset }) {
         if (cancelled || !metaRef.current || !structureRef.current || !infoRef.current) return
         // chemiscope's Property.values is string[] | number[]; our per-frame
         // payload is homogeneous by construction, so the cast is safe.
-        const data = dataset as unknown as Dataset
+        const data = { ...dataset, settings: defaultMapSettings(dataset) } as unknown as Dataset
         if (hasMap && mapRef.current) {
           handle = await cs.DefaultVisualizer.load(
             { meta: metaRef.current, map: mapRef.current, info: infoRef.current, structure: structureRef.current },
