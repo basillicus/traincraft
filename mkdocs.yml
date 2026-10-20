@@ -126,6 +126,7 @@ nav:
     - Write a Custom Builder: how-to/custom-builder.md
     - Write a Custom Sampler: how-to/custom-sampler.md
     - Train & Use Your Own MACE Model: how-to/own-mace-model.md
+    - Validation Science (NVE, Spectra, Learning Curves): how-to/validation-science.md
     - Manage Datasets: how-to/datasets.md
     - Run on HPC (Slurm + Apptainer): how-to/hpc.md
     - Serve Runs to Agents & UIs: how-to/agent-service.md

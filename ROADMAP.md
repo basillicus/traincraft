@@ -227,7 +227,7 @@ Acceptance (met)
 Composition/space/volume coverage maps; energy and per-element force distributions
 with outlier flags; extrapolation grade; redundancy report.
 
-### 🚧 Chunk 3 — Validation (`validation/`)  *(parity + quality report done)*
+### 🚧 Chunk 3 — Validation (`validation/`)  *(parity, NVE probe, spectra, learning curves done)*
 
 - ✅ `validation/` — parity metrics (RMSE/MAE for E [total + per-atom], forces
   [overall + per-element], stress/dipole/polarizability) against reference
@@ -240,15 +240,35 @@ with outlier flags; extrapolation grade; redundancy report.
   training holdout `model/valid.xyz` (never trained on), overridable via
   `test_file`. Slurm executor maps it to `traincraft-mlip.sif`. Failed frames
   skip-and-record (same philosophy as labeling).
-- 🔜 Learning curves (error vs dataset size), NVE/MD stability, EOS/phonons.
-- 🔜 **IR and Raman spectra reconstruction** from MLIP-driven MD vs
-  DFT/experiment.
+- ✅ NVE stability probe (`[validation.stability]`): Langevin equilibration →
+  Velocity-Verlet production with an explosion guard; `nve_aborted`,
+  `nve_drift_mev_per_atom_ps` etc. fold into the quality report as
+  thresholdable metrics. An exploding model is a *result*, not a crash.
+- ✅ **Spectra reconstruction from MLIP-driven MD** (`[validation.spectra]`,
+  TCF route, clean-room from published theory): VDOS (mass-weighted,
+  per-element), IR (dipole-derivative ACF), Raman (iso/aniso invariants →
+  VV/VH/unpolarized/depolarization, laser + Bose prefactors, selectable QCF),
+  and SFG (Morita–Hynes cross-TCF, signed Im χ⁽²⁾). Dielectric model loaded
+  via `MaceCalc.model_type`; artifacts under `validation/spectra/`; optional
+  reference files → `<name>_spectral_error` metrics (the AL convergence hook).
+  SERS = documented recipe (chemical enhancement via adsorbed-system training
+  data + optional `enhancement_file` EM profile; TrainCraft computes no EM
+  fields).
+- ✅ Learning curves: `traincraft learning-curve` retrains on nested random
+  subsets against one fixed holdout → `validation/learning_curve.json`
+  (diagnostic command, not a stage).
+- 🔜 EOS/phonons; harmonic (Hessian-based) spectra path.
 
 Acceptance
 - ✅ A model is validated per property with recorded pass/fail vs thresholds
   (covered by `test_validation`, EMT standing in for the MLIP).
+- ✅ The physics probes are exercised end-to-end scheduler-free
+  (`test_spectra` against synthetic signals with known answers;
+  `test_dynamics`/`test_validation_science`/`test_learning_curve` with EMT and
+  an analytic dielectric stand-in).
 - 🔜 A fine-tuned model trains on a seed set and produces a quality report
-  covering every property, including reconstructed IR/Raman spectra.
+  covering every property, including reconstructed IR/Raman spectra
+  (needs real MACE + machine access).
 
 ---
 

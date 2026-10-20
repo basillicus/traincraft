@@ -45,10 +45,16 @@ def build_mace(cfg):
     if cfg.model_path:
         from mace.calculators import MACECalculator
 
+        kwargs = {}
+        # Dielectric model classes (DipoleMACE, ...) — runtime-gated: an
+        # unknown name fails inside MACE with its own list of valid types.
+        if getattr(cfg, "model_type", None):
+            kwargs["model_type"] = cfg.model_type
         return MACECalculator(
             model_paths=cfg.model_path,
             device=cfg.device,
             default_dtype=cfg.default_dtype,
+            **kwargs,
         )
     if cfg.model == "mace-off23":
         from mace.calculators import mace_off

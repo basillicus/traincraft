@@ -103,6 +103,11 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   optional `thresholds` → `passed`). Defaults to the model `[training]` just
   produced and its holdout `valid.xyz`. **Read `quality_report.json` and report
   the metrics + pass/fail to the user** — never claim a model is good without it.
+  Physics probes are opt-in sub-sections: `[validation.stability]` (NVE probe →
+  `nve_*` metrics; threshold `nve_aborted = 0.0`) and `[validation.spectra]`
+  (MD-reconstructed VDOS/IR/Raman/SFG → `validation/spectra/*.dat` +
+  `<name>_spectral_error` vs reference files). See
+  `docs/how-to/validation-science.md`.
 
 ## ⚠️ Gotchas (learned the hard way)
 
@@ -126,6 +131,14 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   variants (stochastic builders get derived seeds); `smiles` with
   `n_conformers > 1` and `file` with `index = ":"` also yield several seeds.
   Every seed is sampled and the candidates pooled before selection.
+- **IR/Raman/SFG spectra need a dielectric model.** `[validation.spectra]` with
+  `ir`/`raman`/`sfg` requires dipole/polarizability predictions — point
+  `[validation.spectra.calculator]` at a trained dielectric MACE (`model_path`
+  + `model_type = "DipoleMACE"` etc.). `vdos` works with any model. The MD runs
+  inside the `validate` job: size `stages.validate.time` for it.
+- **`traincraft learning-curve` retrains once per fraction** — never launch it
+  casually; run it where `stage train` runs (a GPU allocation), with the `mace`
+  env.
 
 ## 📂 Outputs (under `runs/<run.name>/`)
 
@@ -143,7 +156,12 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
 - `model/<name>.model` (+ `manifest.json`, `valid.xyz` holdout) — a
   trained/fine-tuned MACE model.
 - `validation/quality_report.json` — parity metrics, threshold checks, and the
-  overall `passed` verdict for the validated model.
+  overall `passed` verdict for the validated model (plus `nve_*` and spectral
+  metrics when those probes are configured).
+- `validation/spectra/*.dat` + `spectra.json` — reconstructed spectra
+  (two-column, plottable as-is) and their peak tables.
+- `validation/learning_curve.json` — error vs training-set size from
+  `traincraft learning-curve`.
 
 ## 🖼 Visualising (headless-VM friendly)
 
@@ -169,6 +187,7 @@ traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
 pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
                                             # (geometry|sample|select|label|dataset|train|validate)
+pixi run -e mace traincraft learning-curve <file> [--fractions 0.25,0.5,1.0]  # error vs data size
 traincraft runs [outdir] [--json]           # list all runs + status (default outdir: runs/)
 traincraft status <run-dir> [--json]        # per-stage status of one run (live label progress)
 ```
