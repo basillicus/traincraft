@@ -40,6 +40,10 @@ run completes and the report shows why the model failed.
 
 ## Spectra from MLIP-driven MD (VDOS, IR, Raman, SFG)
 
+!!! tip "New to this?"
+    [Tutorial 12](../tutorials/12-spectra.md) explains the method step by
+    step with a runnable example; this page is the short reference.
+
 A `[validation.spectra]` section reconstructs vibrational spectra from one
 production trajectory via time-correlation functions: velocities → VDOS,
 dipole → IR, polarizability → Raman (VV/VH/depolarization), and the
@@ -70,7 +74,7 @@ raman = "dft_raman.dat"
 What lands in `runs/<name>/validation/spectra/`: one two-column `.dat` per
 spectrum (`vdos.dat` + per-element `vdos_<El>.dat`, `ir.dat`, `raman_vv.dat`,
 `raman_vh.dat`, `raman_unpolarized.dat`, `raman_depolarization.dat`,
-`raman_iso.dat`, `raman_aniso.dat`, `sfg_re.dat`, `sfg_im.dat`,
+`raman_iso.dat`, `raman_aniso.dat`, `raman_zz.dat`, `sfg_re.dat`, `sfg_im.dat`,
 `sfg_abs2.dat`), plus `spectra.json` (parameters, peak tables, metrics). Set
 `save_series = true` to also keep the raw time series (`series.npz`).
 
@@ -87,26 +91,41 @@ Practical guidance:
   before broadening. Aim for at least ~10× the period of your slowest mode.
 - **Timestep sets the ceiling.** The Nyquist limit is `1/(2·dt)`: 0.5 fs
   covers ~33 000 cm⁻¹ — fine; 4 fs caps at ~4 200 cm⁻¹ — too close to O–H
-  stretches for comfort.
+  stretches for comfort. The same limit applies to the *sampling* interval
+  `timestep × sample_every`. Below it, intensities do not depend on the
+  sampling interval (the finite-difference damping of the time derivatives is
+  divided out).
+- **Raman VV/VH assume an isotropic sample.** The polarized/depolarized split
+  is an orientational average — right for liquids, gases and powders, not for
+  an oriented slab or adsorbate layer. For those use `raman_zz.dat`: the
+  lab-frame α_zz spectrum, with no orientational average.
 - **`qcf`** applies a quantum correction on top of the derivative-ACF spectra
   (which already correspond to the *harmonic* correction, hence
   `harmonic` = default and a no-op). Change it only if you know which
   convention your reference uses.
 - **SFG** is surface-specific: pick the χ⁽²⁾ component with `sfg_component`
   (default `"xxz"` = the ssp geometry with the surface normal along z) and
-  keep your slab's normal along z. The sign of `sfg_im.dat` carries the net
-  orientation of each mode.
+  keep your slab's normal along z. `sfg_im.dat` is the absorptive lineshape
+  (compare it to a measured Im χ⁽²⁾) and its sign carries the net orientation
+  of each mode; `sfg_re.dat` is the dispersive part.
 - **References** are compared after Gaussian broadening (`broadening`, cm⁻¹)
   and normalization on a common grid over `freq_range`; each contributes
   `<name>_spectral_error = 1 − cosine similarity` (0 = same shape) — this is
-  the "spectral error" convergence criterion. Stick spectra (e.g. harmonic
-  DFT output) work as references: both sides go through the same broadening.
+  the "spectral error" convergence criterion. A reference is read as a
+  sampled curve and interpolated, so its grid may be uneven. Stick spectra
+  (discrete lines, e.g. harmonic DFT output) also work, but must be declared:
+  `reference_sticks = ["raman"]`.
 
 Slurm note: the spectra MD runs *inside* the `validate` job
 (`traincraft-mlip.sif`, 1 GPU by default) — size `stages.validate.time`
 accordingly.
 
 ## SERS (surface-enhanced Raman): what is and isn't computable
+
+[Tutorial 14](../tutorials/14-sers.md) walks through the whole SERS workflow,
+including how to build the enhancement profile;
+[Tutorial 13](../tutorials/13-dielectric-labels.md) covers the polarizability
+labels for molecules on metals.
 
 SERS enhancement has two parts, and it's important to be honest about which
 one an MD/TCF tool can give you:
@@ -121,8 +140,19 @@ one an MD/TCF tool can give you:
   compute it. If you have an enhancement profile from such a tool (or an
   empirical one), point `enhancement_file` at a two-column
   `freq_cm1 enhancement` file: it is interpolated onto the Raman grid and
-  multiplied onto the VV/VH/unpolarized spectra, written as
-  `raman_*_enhanced.dat`.
+  multiplied onto the Raman spectra, written as `raman_*_enhanced.dat`.
+- **Surface selection rule.** Close to a metal the local field points along
+  the surface normal, so only the normal component of the polarizability
+  scatters: the SERS spectrum of an adsorbate follows α_zz, not the
+  orientational average behind VV/VH. Build the slab with its normal along z
+  and read **`raman_zz_enhanced.dat`** — that is the SERS spectrum. The
+  enhanced VV/VH/unpolarized files only make sense for randomly oriented
+  scatterers (e.g. molecules on colloids in solution).
+
+The profile is a function of the Raman shift ν. For a laser at ν_L it should
+hold the product of the field enhancement at the incident and at the
+scattered frequency, `|E(ν_L)/E₀|² · |E(ν_L − ν)/E₀|²`; a constant profile
+only rescales the spectrum.
 
 ```toml
 [validation.spectra]

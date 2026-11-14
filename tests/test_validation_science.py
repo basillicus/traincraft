@@ -155,6 +155,9 @@ def test_enhancement_profile_applies_to_raman(tmp_path, dielectric_stub):
     plain = np.loadtxt(tmp_path / "spectra" / "raman_vv.dat")
     assert np.allclose(enhanced[:, 1], 0.0)
     assert plain[:, 1].max() > 0.0
+    # the surface-normal (SERS) component is written and enhanced too
+    assert np.loadtxt(tmp_path / "spectra" / "raman_zz.dat")[:, 1].max() > 0.0
+    assert np.allclose(np.loadtxt(tmp_path / "spectra" / "raman_zz_enhanced.dat")[:, 1], 0.0)
 
 
 def test_aborted_md_is_a_metric_not_a_crash(tmp_path, monkeypatch):

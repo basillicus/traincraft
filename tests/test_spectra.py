@@ -79,6 +79,25 @@ def test_ir_peak_position():
     assert _peak(nu, spec) == pytest.approx(NU0, abs=10.0)
 
 
+def test_ir_intensity_independent_of_sampling_interval():
+    # equal-amplitude modes: the mu_dot spectrum scales as nu^2 -> ratio 49
+    for dt in (0.5, 2.0):
+        t = np.arange(int(8192 / dt)) * dt
+        omega = 2.0 * np.pi * C_CM_PER_FS
+        mu = np.zeros((len(t), 3))
+        mu[:, 2] = np.cos(omega * 500.0 * t) + np.cos(omega * 3500.0 * t + 1.0)
+        nu, spec = ir_spectrum(mu, dt, temperature=300.0)
+        high = spec[(nu > 3300) & (nu < 3700)].sum()  # band areas, not peak
+        low = spec[(nu > 300) & (nu < 700)].sum()  # heights: grid-independent
+        assert high / low == pytest.approx(49.0, rel=0.01)
+
+
+def test_power_spectrum_has_no_baseline_pedestal():
+    nu, spec = power_spectrum(_cos(NU0), DT)
+    far = spec[(nu > 2500) & (nu < 3000)]
+    assert abs(far.mean()) < 1e-3 * spec.max() / 100
+
+
 def test_raman_isotropic_mode_is_polarized():
     pol = _cos(NU0)[:, None, None] * np.eye(3)
     out = raman_spectra(pol, DT, temperature=300.0)
@@ -95,6 +114,30 @@ def test_raman_anisotropic_mode_depolarization_is_three_quarters():
     i = np.argmin(np.abs(out["freq"] - NU0))
     assert out["depolarization"][i] == pytest.approx(0.75, abs=0.01)
     assert np.allclose(out["unpolarized"], out["vv"] + out["vh"])
+
+
+def test_raman_mixed_mode_matches_orientational_average():
+    # alpha = a*1 + beta with a = 1 and beta:beta = 2. Averaging over all
+    # orientations gives <a_zz^2> = a^2 + 2/15 beta:beta, <a_zx^2> = beta:beta/10.
+    pol = _cos(NU0)[:, None, None] * (np.eye(3) + np.diag([1.0, -1.0, 0.0]))
+    out = raman_spectra(pol, DT, temperature=300.0)
+    i = np.argmin(np.abs(out["freq"] - NU0))
+    assert out["depolarization"][i] == pytest.approx(0.2 / (1.0 + 4.0 / 15.0), rel=1e-3)
+    assert out["aniso"][i] / out["iso"][i] == pytest.approx(2.0, rel=1e-3)
+
+
+def test_raman_zz_follows_the_surface_normal_component_only():
+    # an in-plane mode (alpha_xx) and a normal mode (alpha_zz) of equal size
+    pol = np.zeros((N, 3, 3))
+    pol[:, 0, 0] = _cos(800.0)
+    pol[:, 2, 2] = _cos(2000.0)
+    out = raman_spectra(pol, DT, temperature=300.0)
+    nu, zz = out["freq"], out["zz"]
+    normal = zz[(nu > 1900) & (nu < 2100)].max()
+    in_plane = np.abs(zz[(nu > 700) & (nu < 900)]).max()
+    assert in_plane < 1e-3 * normal  # invisible under the selection rule
+    vv = out["vv"]  # the orientational average sees both
+    assert vv[(nu > 700) & (nu < 900)].max() > 0.1 * vv[(nu > 1900) & (nu < 2100)].max()
 
 
 def test_raman_rejects_bad_shape():
@@ -128,6 +171,42 @@ def test_sfg_peak_and_component_validation():
         sfg_spectrum(pol, dip, DT, temperature=300.0, component="ab")
 
 
+def test_sfg_matches_damped_oscillator_response():
+    # Langevin oscillator with alpha = mu = q: the exact response is
+    # chi(w) = 1 / (w0^2 - w^2 - i*g*w): Im is the positive absorptive peak.
+    rng = np.random.default_rng(0)
+    dt, n = 0.5, 200_000
+    w0 = 2.0 * np.pi * C_CM_PER_FS * NU0
+    g = 2.0 * np.pi * C_CM_PER_FS * 30.0
+    c1 = np.exp(-g * dt)
+    kicks = np.sqrt(1.0 - c1 * c1) * rng.normal(size=n)
+    q = np.empty(n)
+    x = v = 0.0
+    for i in range(n):  # BAOAB
+        v -= 0.5 * dt * w0 * w0 * x
+        x += 0.5 * dt * v
+        v = c1 * v + kicks[i]
+        x += 0.5 * dt * v
+        v -= 0.5 * dt * w0 * w0 * x
+        q[i] = x
+    pol = np.zeros((n, 3, 3))
+    dip = np.zeros((n, 3))
+    pol[:, 0, 0] = dip[:, 2] = q
+
+    def cosine(a, b):
+        return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+    out = sfg_spectrum(pol, dip, dt, temperature=300.0, max_lag=8000)
+    band = (out["freq"] > 800) & (out["freq"] < 1200)
+    w = 2.0 * np.pi * C_CM_PER_FS * out["freq"][band]
+    exact = 1.0 / (w0**2 - w**2 - 1j * g * w)
+    assert cosine(out["im"][band], exact.imag) > 0.95
+    assert cosine(out["re"][band], exact.real) > 0.95
+    # flipping the dipole (opposite orientation) flips the sign of Im chi
+    flipped = sfg_spectrum(pol, -dip, dt, temperature=300.0, max_lag=8000)
+    assert cosine(flipped["im"][band], exact.imag) < -0.95
+
+
 def test_spectral_similarity_identity_and_disjoint():
     nu, spec = ir_spectrum(_cos(NU0)[:, None] * np.array([0, 0, 1.0]), DT, 300.0)
     assert spectral_similarity(nu, spec, nu, spec) == pytest.approx(1.0)
@@ -136,11 +215,25 @@ def test_spectral_similarity_identity_and_disjoint():
     b = np.exp(-0.5 * ((grid - 3000) / 8) ** 2)
     assert spectral_similarity(grid, a, grid, b) == pytest.approx(0.0, abs=1e-6)
     # a stick spectrum against its broadened self still matches well
-    assert spectral_similarity([1000.0], [1.0], grid, a, sigma=8.0) > 0.95
+    assert spectral_similarity([1000.0], [1.0], grid, a, sigma=8.0, sticks_a=True) > 0.95
+
+
+def test_similarity_independent_of_reference_sampling():
+    def curve(g):
+        return np.exp(-0.5 * ((g - 1500) / 30) ** 2) + np.exp(-0.5 * ((g - 3000) / 30) ** 2)
+
+    even = np.linspace(0, 4000, 2000)
+    # eight times denser below 2000 cm^-1 than above
+    uneven = np.concatenate(
+        [np.linspace(0, 2000, 4000, endpoint=False), np.linspace(2000, 4000, 500)]
+    )
+    assert spectral_similarity(even, curve(even), uneven, curve(uneven)) > 0.999
 
 
 def test_broaden_and_find_peaks():
-    grid, curve = broaden([500.0, 1500.0], [1.0, 2.0], lo=0, hi=2000, sigma=20.0)
+    grid, curve = broaden(
+        [500.0, 1500.0], [1.0, 2.0], lo=0, hi=2000, sigma=20.0, sticks=True
+    )
     peaks = find_peaks(grid, curve)
     assert len(peaks) == 2
     assert peaks[0]["freq_cm1"] == pytest.approx(1500.0, abs=10.0)  # strongest first

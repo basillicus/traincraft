@@ -373,7 +373,7 @@ def _spectra_probe(frames, calc_cfg, cfg, out_dir) -> dict:
                 gain = np.interp(nu, profile[:, 0], profile[:, 1])
                 curves.update({
                     f"raman_{name}_enhanced": (nu, raman[name] * gain)
-                    for name in ("vv", "vh", "unpolarized")
+                    for name in ("vv", "vh", "unpolarized", "zz")
                 })
         if "sfg" in which:
             sfg = sp.sfg_spectrum(
@@ -388,7 +388,8 @@ def _spectra_probe(frames, calc_cfg, cfg, out_dir) -> dict:
             ref = _load_two_column(ref_path, f"reference[{name}]")
             nu, y = primary[name]
             similarity = sp.spectral_similarity(
-                nu, y, ref[:, 0], ref[:, 1], lo=lo, hi=hi, sigma=cfg.broadening
+                nu, y, ref[:, 0], ref[:, 1], lo=lo, hi=hi, sigma=cfg.broadening,
+                sticks_b=name in cfg.reference_sticks,
             )
             metrics[f"{name}_spectral_error"] = 1.0 - similarity
 

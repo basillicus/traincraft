@@ -25,6 +25,11 @@ frequency axes are wavenumbers in cm^-1; intensities are in arbitrary units
 constant dimensional prefactors are not). The derivative-ACF spectrum already
 corresponds to the *harmonic* quantum correction of the position-ACF spectrum,
 so ``qcf="harmonic"`` is the identity and other choices are applied as ratios.
+
+Time derivatives are forward differences; their known frequency response
+``sinc^2(omega*dt/2)`` is divided out of every derivative spectrum, so
+intensities do not depend on the sampling interval (bounded: the correction
+is at most (pi/2)^2 at the Nyquist frequency).
 """
 
 from __future__ import annotations
@@ -81,11 +86,15 @@ def _one_sided_ft(tcf: np.ndarray, dt_fs: float, pad: int = 4):
     Hann-windowed TCF, zero-padded ``pad``x for a smooth grid.
 
     Returns ``(nu_cm1, ft)``; for an ACF (even in tau) the physical power
-    spectrum is ``ft.real`` (one-sidedness only changes a constant factor).
+    spectrum is ``ft.real`` (half the two-sided transform). The tau=0 sample
+    carries half weight (trapezoid rule): at full weight it would add a flat
+    ``C(0)*dt/2`` pedestal to the real part.
     """
     L = len(tcf)
     window = np.hanning(2 * L)[L:]  # decaying half: 1 at tau=0, -> 0 at tau=L
-    ft = np.conj(np.fft.rfft(tcf * window, n=L * pad)) * dt_fs
+    windowed = tcf * window
+    windowed[0] *= 0.5
+    ft = np.conj(np.fft.rfft(windowed, n=L * pad)) * dt_fs
     nu = np.fft.rfftfreq(L * pad, d=dt_fs) / C_CM_PER_FS
     return nu, ft
 
@@ -94,6 +103,20 @@ def power_spectrum(x, dt_fs: float, *, max_lag: int | None = None, pad: int = 4)
     """Power spectrum of a time series: FT of its windowed ACF -> ``(nu, I)``."""
     nu, ft = _one_sided_ft(autocorrelation(x, max_lag), dt_fs, pad)
     return nu, ft.real
+
+
+def _ddt(x, dt_fs: float) -> np.ndarray:
+    """Forward-difference time derivative along axis 0 (n-1 samples)."""
+    return np.diff(np.asarray(x, dtype=float), axis=0) / dt_fs
+
+
+def _ddt_gain(nu_cm1: np.ndarray, dt_fs: float) -> np.ndarray:
+    """Factor undoing the forward-difference attenuation in a spectrum of
+    ``_ddt`` series: ``1 / sinc^2(omega*dt/2)``, 1 at nu=0."""
+    half = np.pi * C_CM_PER_FS * np.asarray(nu_cm1, dtype=float) * dt_fs
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gain = (half / np.sin(half)) ** 2
+    return np.where(half > 0, gain, 1.0)
 
 
 # --- quantum correction factors -----------------------------------------------
@@ -159,9 +182,8 @@ def ir_spectrum(dipole, dt_fs: float, temperature: float, *, qcf: str = "harmoni
 
     ``A(nu) ∝ FT<mu_dot(0).mu_dot(tau)>``, the harmonic-QCF form of the
     absorption coefficient (Thomas et al., PCCP 15, 6608 (2013))."""
-    mu_dot = np.gradient(np.asarray(dipole, dtype=float), dt_fs, axis=0)
-    nu, spec = power_spectrum(mu_dot, dt_fs, max_lag=max_lag, pad=pad)
-    return nu, spec * qcf_ratio(nu, temperature, qcf)
+    nu, spec = power_spectrum(_ddt(dipole, dt_fs), dt_fs, max_lag=max_lag, pad=pad)
+    return nu, spec * _ddt_gain(nu, dt_fs) * qcf_ratio(nu, temperature, qcf)
 
 
 def raman_spectra(polarizability, dt_fs: float, temperature: float, *,
@@ -173,39 +195,49 @@ def raman_spectra(polarizability, dt_fs: float, temperature: float, *,
     the traceless anisotropic part ``beta``; with the full-contraction spectra
     ``S_iso = FT<a_dot a_dot>`` and ``S_beta = FT<beta_dot : beta_dot>``:
 
-        I_VV ∝ pref * (S_iso + 4/45 S_beta),  I_VH ∝ pref * S_beta/15
+        I_VV ∝ pref * (S_iso + 2/15 S_beta),  I_VH ∝ pref * S_beta/10
         pref = (nu_L - nu)^4 / nu * (n(nu)+1)
 
-    (Berne & Pecora ch. 3; prefactor as in Thomas et al., PCCP 2013.)
+    (Berne & Pecora ch. 3; prefactor as in Thomas et al., PCCP 2013. The
+    weights are for the full contraction ``beta:beta``; the textbook 4/45 and
+    1/15 apply to the anisotropy invariant ``gamma^2 = 3/2 beta:beta``.)
+    The VV/VH split is an orientational average, so it assumes an isotropic
+    sample (liquid, gas, powder) — not an oriented slab or adsorbate layer.
     Returns ``{"freq", "iso", "aniso", "vv", "vh", "unpolarized",
-    "depolarization"}``; the depolarization ratio ``VH/VV`` -> 3/4 for purely
-    anisotropic modes. ``laser_wavelength`` in nm.
+    "depolarization", "zz"}``; the depolarization ratio ``VH/VV`` -> 3/4 for
+    purely anisotropic modes. ``laser_wavelength`` in nm.
+
+    ``zz`` is the lab-frame spectrum ``pref * FT<alpha_dot_zz alpha_dot_zz>``
+    with no orientational average: the quantity an oriented sample shows for
+    light polarized along z. With the surface normal along z it is the
+    surface-selection-rule Raman spectrum of an adsorbate on a metal, i.e.
+    the one an electromagnetic SERS enhancement applies to (Moskovits,
+    Rev. Mod. Phys. 57, 783 (1985)).
     """
     alpha = np.asarray(polarizability, dtype=float)
     if alpha.ndim != 3 or alpha.shape[1:] != (3, 3):
         raise ValueError(f"polarizability series must be (n, 3, 3), got {alpha.shape}")
     a = np.trace(alpha, axis1=1, axis2=2) / 3.0
     beta = alpha - a[:, None, None] * np.eye(3)
-    a_dot = np.gradient(a, dt_fs, axis=0)
-    beta_dot = np.gradient(beta, dt_fs, axis=0)
-
-    nu, s_iso = power_spectrum(a_dot, dt_fs, max_lag=max_lag, pad=pad)
-    _, s_beta = power_spectrum(beta_dot, dt_fs, max_lag=max_lag, pad=pad)
+    nu, s_iso = power_spectrum(_ddt(a, dt_fs), dt_fs, max_lag=max_lag, pad=pad)
+    _, s_beta = power_spectrum(_ddt(beta, dt_fs), dt_fs, max_lag=max_lag, pad=pad)
+    _, s_zz = power_spectrum(_ddt(alpha[:, 2, 2], dt_fs), dt_fs, max_lag=max_lag, pad=pad)
 
     nu_laser = 1.0e7 / float(laser_wavelength)  # nm -> cm^-1
     with np.errstate(divide="ignore", invalid="ignore"):
         pref = (nu_laser - nu) ** 4 / nu
     pref = np.where(nu > 0, pref, 0.0)
     pref *= _bose_stokes(nu, temperature) * qcf_ratio(nu, temperature, qcf)
+    pref *= _ddt_gain(nu, dt_fs)
 
     iso, aniso = pref * s_iso, pref * s_beta
-    vv = iso + (4.0 / 45.0) * aniso
-    vh = aniso / 15.0
+    vv = iso + (2.0 / 15.0) * aniso
+    vh = aniso / 10.0
     with np.errstate(divide="ignore", invalid="ignore"):
         depol = np.where(vv > 0, vh / vv, 0.0)
     return {
         "freq": nu, "iso": iso, "aniso": aniso, "vv": vv, "vh": vh,
-        "unpolarized": vv + vh, "depolarization": depol,
+        "unpolarized": vv + vh, "depolarization": depol, "zz": pref * s_zz,
     }
 
 
@@ -213,59 +245,74 @@ def sfg_spectrum(polarizability, dipole, dt_fs: float, temperature: float, *,
                  component: str = "xxz", qcf: str = "harmonic",
                  max_lag: int | None = None, pad: int = 4) -> dict:
     """Resonant SFG susceptibility chi^(2)_ijk from the cross-TCF
-    ``<alpha_dot_ij(tau) mu_dot_k(0)>`` (velocity form of Morita & Hynes,
-    J. Phys. Chem. B 106, 673 (2002); dividing by nu^2 recovers the
-    position-form FT).
+    ``V(tau) = <alpha_dot_ij(tau) mu_dot_k(0)>``:
+
+        chi^(2)(w) ∝ (i/w) int_0^inf V(tau) e^{i w tau} dtau
+
+    This is the velocity form of the classical response
+    ``(i w / kT) int_0^inf <alpha(tau) mu(0)> e^{i w tau} dtau`` of Morita &
+    Hynes, J. Phys. Chem. B 106, 673 (2002), integrated by parts twice; the
+    two differ only by the real, frequency-independent ``<alpha mu>/kT``.
 
     ``component``: three axis letters, e.g. ``"xxz"`` (the ssp geometry with
     the surface normal along z) — alpha_xx paired with mu_z. Returns
-    ``{"freq", "re", "im", "abs2"}``; the sign of ``im`` carries the net
-    orientation of the mode, which is the surface-specific information.
+    ``{"freq", "re", "im", "abs2"}``. ``im`` is the absorptive lineshape (a
+    peak at each resonance) and its sign carries the net orientation of the
+    mode, which is the surface-specific information; ``re`` is dispersive.
     """
     if len(component) != 3 or any(c not in _AXES for c in component):
         raise ValueError(f"sfg component must be three of x/y/z, got {component!r}")
     i, j, k = (_AXES[c] for c in component)
     alpha = np.asarray(polarizability, dtype=float)[:, i, j]
     mu = np.asarray(dipole, dtype=float)[:, k]
-    alpha_dot = np.gradient(alpha, dt_fs, axis=0)
-    mu_dot = np.gradient(mu, dt_fs, axis=0)
-
-    ccf = cross_correlation(mu_dot, alpha_dot, max_lag)
+    ccf = cross_correlation(_ddt(mu, dt_fs), _ddt(alpha, dt_fs), max_lag)
     nu, ft = _one_sided_ft(ccf, dt_fs, pad)
     with np.errstate(divide="ignore", invalid="ignore"):
-        chi = np.where(nu > 0, ft / nu**2, 0.0)
-    chi = chi * qcf_ratio(nu, temperature, qcf)
+        chi = np.where(nu > 0, 1j * ft / nu, 0.0)
+    chi = chi * _ddt_gain(nu, dt_fs) * qcf_ratio(nu, temperature, qcf)
     return {"freq": nu, "re": chi.real, "im": chi.imag, "abs2": np.abs(chi) ** 2}
 
 
 # --- comparison ------------------------------------------------------------------
 
-def broaden(freq, intensity, *, lo: float, hi: float, sigma: float) -> tuple:
-    """Bin a spectrum (continuous or sticks) onto a uniform grid over
-    ``[lo, hi]`` and convolve with a Gaussian of width ``sigma`` (cm^-1).
-    Returns ``(grid, curve)``. Both sides of a comparison must pass through
-    this same transform for the similarity metric to be fair."""
+def broaden(freq, intensity, *, lo: float, hi: float, sigma: float,
+            sticks: bool = False) -> tuple:
+    """Put a spectrum onto a uniform grid over ``[lo, hi]`` and convolve with
+    a Gaussian of width ``sigma`` (cm^-1). Returns ``(grid, curve)``.
+
+    A sampled curve (the default) is interpolated onto the grid, so the result
+    does not depend on how densely or evenly it was sampled; a stick spectrum
+    (``sticks=True``: discrete lines, e.g. harmonic frequencies) is binned,
+    each line keeping its full intensity. Both sides of a comparison must pass
+    through this transform for the similarity metric to be fair."""
     freq = np.asarray(freq, dtype=float)
     intensity = np.asarray(intensity, dtype=float)
     step = sigma / 4.0
     edges = np.arange(lo, hi + step, step)
-    mask = (freq >= lo) & (freq <= hi)
-    hist, _ = np.histogram(freq[mask], bins=edges, weights=intensity[mask])
+    centers = (edges[:-1] + edges[1:]) / 2.0
+    if sticks:
+        mask = (freq >= lo) & (freq <= hi)
+        hist, _ = np.histogram(freq[mask], bins=edges, weights=intensity[mask])
+    else:
+        order = np.argsort(freq)
+        hist = np.interp(centers, freq[order], intensity[order], left=0.0, right=0.0)
     tail = np.arange(0.0, 4.0 * sigma + step, step)
     kernel = np.exp(-0.5 * (np.concatenate([-tail[:0:-1], tail]) / sigma) ** 2)
     curve = np.convolve(hist, kernel, mode="same")
-    return (edges[:-1] + edges[1:]) / 2.0, curve
+    return centers, curve
 
 
 def spectral_similarity(freq_a, int_a, freq_b, int_b, *, lo: float = 0.0,
-                        hi: float = 4000.0, sigma: float = 10.0) -> float:
+                        hi: float = 4000.0, sigma: float = 10.0,
+                        sticks_a: bool = False, sticks_b: bool = False) -> float:
     """Cosine similarity of two Gaussian-broadened spectra on a common grid.
+    ``sticks_a``/``sticks_b`` mark a side as a stick spectrum (see ``broaden``).
 
     1.0 = identical shapes (scale-invariant), 0.0 = no overlap; signed spectra
     (e.g. Im chi^(2)) may go negative. Report ``1 - similarity`` as an error
     so ``value <= limit`` thresholds apply."""
-    _, a = broaden(freq_a, int_a, lo=lo, hi=hi, sigma=sigma)
-    _, b = broaden(freq_b, int_b, lo=lo, hi=hi, sigma=sigma)
+    _, a = broaden(freq_a, int_a, lo=lo, hi=hi, sigma=sigma, sticks=sticks_a)
+    _, b = broaden(freq_b, int_b, lo=lo, hi=hi, sigma=sigma, sticks=sticks_b)
     na, nb = np.linalg.norm(a), np.linalg.norm(b)
     if na == 0.0 or nb == 0.0:
         return 0.0

@@ -679,5 +679,6 @@ Raman (VV/VH/depolarization), dipole×polarizability → SFG. Artifacts land in
 | `freq_range` | `[lo, hi]` | `[0.0, 4000.0]` | cm⁻¹ — written + compared range |
 | `broadening` | `float` | `10.0` | cm⁻¹ Gaussian width for the similarity metric |
 | `reference` | `dict` | `{}` | Spectrum name → two-column file (`freq_cm1 intensity`); each adds a `<name>_spectral_error` metric |
-| `enhancement_file` | path \| null | `null` | Frequency-dependent EM enhancement profile multiplied onto Raman spectra (the SERS recipe) |
+| `reference_sticks` | `list` | `[]` | Spectra whose reference file is a stick spectrum (discrete lines, e.g. harmonic frequencies) rather than a sampled curve |
+| `enhancement_file` | path \| null | `null` | Frequency-dependent EM enhancement profile multiplied onto Raman spectra, written as `raman_*_enhanced.dat`; `raman_zz_enhanced.dat` is the SERS spectrum of an adsorbate on a slab (normal ∥ z) |
 | `save_series` | `bool` | `false` | Also keep the raw time series as `spectra/series.npz` |

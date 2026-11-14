@@ -910,9 +910,13 @@ class SpectraConfig(TCModel):
     ``reference`` maps spectra to two-column files (``freq_cm1 intensity``,
     experimental or DFT); each adds a ``<name>_spectral_error`` metric
     (``1 - cosine similarity`` after common-grid Gaussian broadening) to the
-    quality report — the AL convergence hook. ``enhancement_file`` multiplies a
+    quality report — the AL convergence hook. A reference that is a list of
+    discrete lines rather than a sampled curve must be named in
+    ``reference_sticks``. ``enhancement_file`` multiplies a
     frequency-dependent electromagnetic enhancement profile onto the Raman
-    spectra (the SERS recipe; TrainCraft does not compute the EM field itself).
+    spectra (the SERS recipe; TrainCraft does not compute the EM field itself);
+    for an adsorbate on a slab with its normal along z, the SERS spectrum is
+    ``raman_zz_enhanced.dat``.
     """
 
     which: list[_SPECTRUM] = Field(default_factory=lambda: ["vdos", "ir", "raman"])
@@ -928,6 +932,7 @@ class SpectraConfig(TCModel):
     freq_range: tuple[float, float] = (0.0, 4000.0)  # cm^-1 (written + compared)
     broadening: float = Field(default=10.0, gt=0)  # cm^-1 (similarity metric)
     reference: dict[_SPECTRUM, FsPath] = Field(default_factory=dict)
+    reference_sticks: list[_SPECTRUM] = Field(default_factory=list)  # line lists, not curves
     enhancement_file: FsPath | None = None  # two-column EM enhancement profile
     save_series: bool = False  # keep the raw time series as spectra/series.npz
 
@@ -946,6 +951,11 @@ class SpectraConfig(TCModel):
             raise ValueError(
                 f"[validation.spectra] reference for {sorted(missing)} but 'which' "
                 f"is {self.which}"
+            )
+        if missing := set(self.reference_sticks) - set(self.reference):
+            raise ValueError(
+                f"[validation.spectra] reference_sticks names {sorted(missing)} "
+                f"without a matching 'reference' entry"
             )
         if self.enhancement_file and "raman" not in self.which:
             raise ValueError(
