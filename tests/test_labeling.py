@@ -194,3 +194,13 @@ def test_pipeline_labels_selected_frames(tmp_path):
     assert len(frames) > 0
     assert all(f.provenance.origin == "dft_labeled" for f in frames)
     assert all("energy" in f.properties for f in frames)
+
+
+def test_requested_polarizability_missing_is_warned_not_silent(caplog):
+    from traincraft.labeling import _compute
+
+    atoms = _cu_frames(1)[0].atoms.copy()
+    with caplog.at_level("WARNING", logger="traincraft.labeling"):
+        props = _compute(atoms, EMT(), EmtCalc(), ["polarizability"])
+    assert "polarizability" not in props
+    assert "polarizability was requested" in caplog.text
