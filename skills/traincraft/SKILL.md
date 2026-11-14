@@ -107,7 +107,9 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   `nve_*` metrics; threshold `nve_aborted = 0.0`) and `[validation.spectra]`
   (MD-reconstructed VDOS/IR/Raman/SFG → `validation/spectra/*.dat` +
   `<name>_spectral_error` vs reference files). See
-  `docs/how-to/validation-science.md`.
+  `docs/how-to/validation-science.md` and tutorials 12–15
+  (`docs/tutorials/12-spectra.md`, `13-dielectric-labels.md`, `14-sers.md`,
+  `15-resonant-polarizability.md`).
 
 ## ⚠️ Gotchas (learned the hard way)
 
@@ -136,6 +138,17 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   `[validation.spectra.calculator]` at a trained dielectric MACE (`model_path`
   + `model_type = "DipoleMACE"` etc.). `vdos` works with any model. The MD runs
   inside the `validate` job: size `stages.validate.time` for it.
+- **Polarizability labels are not produced by the built-in labelers yet.**
+  `fhi_aims` with `properties = ["polarizability"]` runs DFPT but the tensor is
+  not read back (the log warns per frame); `qe` does not wire `ph.x`. Compute
+  them externally and attach via `frame.properties["polarizability"]` — see
+  `docs/tutorials/13-dielectric-labels.md`. Never tell the user a Raman-capable
+  dataset exists without checking the frames actually carry the label.
+- **SERS = `raman_zz_enhanced.dat`.** For an adsorbate on a slab (normal ∥ z)
+  read `raman_zz*.dat`, not the orientationally averaged `raman_vv/vh` files;
+  the `*_enhanced.dat` files need a user-supplied `enhancement_file`.
+- **Stick-spectrum references must be declared**: `reference_sticks = ["raman"]`
+  for a line list (harmonic frequencies); curves are the default.
 - **`traincraft learning-curve` retrains once per fraction** — never launch it
   casually; run it where `stage train` runs (a GPU allocation), with the `mace`
   env.

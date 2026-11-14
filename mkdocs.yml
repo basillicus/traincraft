@@ -112,6 +112,10 @@ nav:
     - "9 · ASE · pymatgen · RDKit": tutorials/09-interop.md
     - "10 · Training a MACE Model": tutorials/10-training.md
     - "11 · Driving It with an AI Agent": tutorials/11-ai-agent.md
+    - "12 · Vibrational Spectra from MD": tutorials/12-spectra.md
+    - "13 · Dipole & Polarizability Labels": tutorials/13-dielectric-labels.md
+    - "14 · Surface-Enhanced Raman (SERS)": tutorials/14-sers.md
+    - "15 · Resonant Raman with a Learned Polarizability": tutorials/15-resonant-polarizability.md
   - Concepts:
     - concepts/index.md
     - Architecture: concepts/architecture.md
