@@ -127,6 +127,14 @@ def _compute(atoms, calc, calc_cfg, extra_props: list[str]) -> dict:
         pol = getattr(calc, "results", {}).get("polarizability")
         if pol is not None:
             props["polarizability"] = np.asarray(pol)
+        else:
+            # never silent: a dielectric model trained afterwards would simply
+            # find no polarizability labels in the dataset
+            logger.warning(
+                "polarizability was requested but calculator %s returned none; "
+                "the frame is labeled WITHOUT it (compute it separately and "
+                "attach it to the dataset)", calc_cfg.type,
+            )
     return props
 
 

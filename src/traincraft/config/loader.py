@@ -86,30 +86,54 @@ def _resolve_slurm_profile(plain: dict) -> dict:
 
 def _resolve_input_paths(cfg: TrainCraftConfig, base: Path) -> TrainCraftConfig:
     """Resolve relative input file paths against *base* (the config file's dir)."""
-    if cfg.geometry is None:
-        return cfg
 
-    updates: dict = {}
+    def _abs(value) -> str | None:
+        p = Path(value)
+        return None if p.is_absolute() else str(base / p)
 
-    # source.path (e.g. FileSource)
-    if cfg.geometry.source is not None and hasattr(cfg.geometry.source, "path"):
-        src = cfg.geometry.source
-        p = Path(src.path)
-        if not p.is_absolute():
-            updates["source"] = src.model_copy(update={"path": str(base / p)})
+    if cfg.geometry is not None:
+        updates: dict = {}
 
-    # builder.file (e.g. SurfaceAdsorbateBuilder, SurfacePackingBuilder)
-    if cfg.geometry.builder is not None and hasattr(cfg.geometry.builder, "file"):
-        builder = cfg.geometry.builder
-        if builder.file is not None:
-            p = Path(builder.file)
-            if not p.is_absolute():
-                updates["builder"] = builder.model_copy(update={"file": str(base / p)})
+        # source.path (e.g. FileSource)
+        if cfg.geometry.source is not None and hasattr(cfg.geometry.source, "path"):
+            src = cfg.geometry.source
+            if (p := _abs(src.path)) is not None:
+                updates["source"] = src.model_copy(update={"path": p})
 
-    if not updates:
-        return cfg
-    new_geom = cfg.geometry.model_copy(update=updates)
-    return cfg.model_copy(update={"geometry": new_geom})
+        # builder.file (e.g. SurfaceAdsorbateBuilder, SurfacePackingBuilder)
+        if cfg.geometry.builder is not None and hasattr(cfg.geometry.builder, "file"):
+            builder = cfg.geometry.builder
+            if builder.file is not None and (p := _abs(builder.file)) is not None:
+                updates["builder"] = builder.model_copy(update={"file": p})
+
+        if updates:
+            cfg = cfg.model_copy(
+                update={"geometry": cfg.geometry.model_copy(update=updates)}
+            )
+
+    if cfg.validation is not None:
+        updates = {}
+        if cfg.validation.test_file and (p := _abs(cfg.validation.test_file)) is not None:
+            updates["test_file"] = p
+        if (spectra := cfg.validation.spectra) is not None:
+            sp_updates: dict = {}
+            reference = {
+                key: (_abs(path) or path) for key, path in spectra.reference.items()
+            }
+            if reference != spectra.reference:
+                sp_updates["reference"] = reference
+            if spectra.enhancement_file and (
+                p := _abs(spectra.enhancement_file)
+            ) is not None:
+                sp_updates["enhancement_file"] = p
+            if sp_updates:
+                updates["spectra"] = spectra.model_copy(update=sp_updates)
+        if updates:
+            cfg = cfg.model_copy(
+                update={"validation": cfg.validation.model_copy(update=updates)}
+            )
+
+    return cfg
 
 
 def dump_starter_config() -> str:

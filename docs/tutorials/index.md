@@ -24,6 +24,10 @@ graph LR
     T9["9 · Interop<br/>(pymatgen, RDKit)"]
     T10["10 · Training<br/>(fine-tune MACE)"]
     T11["11 · AI Agent<br/>(Pi + Gemma + visualise)"]
+    T12["12 · Spectra from MD<br/>(VDOS, IR, Raman, SFG)"]
+    T13["13 · Dielectric Labels<br/>(μ and α from DFT)"]
+    T14["14 · SERS<br/>(selection rule + enhancement)"]
+    T15["15 · Resonant Raman<br/>(learned α at the laser line)"]
 
     T1 --> T2
     T1 --> T4
@@ -36,6 +40,11 @@ graph LR
     T7 --> T10
     T8 --> T10
     T1 --> T11
+    T10 --> T12
+    T10 --> T13
+    T12 --> T14
+    T13 --> T14
+    T14 --> T15
 ```
 
 ---
@@ -55,3 +64,7 @@ graph LR
 | [9 · Interop](09-interop.md) | Any | pymatgen, RDKit | `science` |
 | [10 · Training](10-training.md) | Fine-tune MACE on a dataset | torch, mace-torch | `mace` |
 | [11 · AI Agent](11-ai-agent.md) | Drive TrainCraft in plain language + visualise on a headless VM | Pi agent + Gemma | any |
+| [12 · Spectra from MD](12-spectra.md) | VDOS, IR, Raman, SFG from one trajectory | None for VDOS; a dielectric model for the rest | `default` / `mace` |
+| [13 · Dielectric Labels](13-dielectric-labels.md) | Dipoles and polarizabilities: molecules, polymers, metals | FHI-aims, QE, CP2K or VASP | — |
+| [14 · SERS](14-sers.md) | Adsorbate on a metal slab | A dielectric model + an enhancement profile | `mace` |
+| [15 · Resonant Raman](15-resonant-polarizability.md) | Laser near an electronic excitation | A TDDFT-capable code for the labels | `mace` |

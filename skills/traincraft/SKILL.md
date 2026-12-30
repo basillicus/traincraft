@@ -103,6 +103,13 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   optional `thresholds` → `passed`). Defaults to the model `[training]` just
   produced and its holdout `valid.xyz`. **Read `quality_report.json` and report
   the metrics + pass/fail to the user** — never claim a model is good without it.
+  Physics probes are opt-in sub-sections: `[validation.stability]` (NVE probe →
+  `nve_*` metrics; threshold `nve_aborted = 0.0`) and `[validation.spectra]`
+  (MD-reconstructed VDOS/IR/Raman/SFG → `validation/spectra/*.dat` +
+  `<name>_spectral_error` vs reference files). See
+  `docs/how-to/validation-science.md` and tutorials 12–15
+  (`docs/tutorials/12-spectra.md`, `13-dielectric-labels.md`, `14-sers.md`,
+  `15-resonant-polarizability.md`).
 
 ## ⚠️ Gotchas (learned the hard way)
 
@@ -126,6 +133,25 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
   variants (stochastic builders get derived seeds); `smiles` with
   `n_conformers > 1` and `file` with `index = ":"` also yield several seeds.
   Every seed is sampled and the candidates pooled before selection.
+- **IR/Raman/SFG spectra need a dielectric model.** `[validation.spectra]` with
+  `ir`/`raman`/`sfg` requires dipole/polarizability predictions — point
+  `[validation.spectra.calculator]` at a trained dielectric MACE (`model_path`
+  + `model_type = "DipoleMACE"` etc.). `vdos` works with any model. The MD runs
+  inside the `validate` job: size `stages.validate.time` for it.
+- **Polarizability labels are not produced by the built-in labelers yet.**
+  `fhi_aims` with `properties = ["polarizability"]` runs DFPT but the tensor is
+  not read back (the log warns per frame); `qe` does not wire `ph.x`. Compute
+  them externally and attach via `frame.properties["polarizability"]` — see
+  `docs/tutorials/13-dielectric-labels.md`. Never tell the user a Raman-capable
+  dataset exists without checking the frames actually carry the label.
+- **SERS = `raman_zz_enhanced.dat`.** For an adsorbate on a slab (normal ∥ z)
+  read `raman_zz*.dat`, not the orientationally averaged `raman_vv/vh` files;
+  the `*_enhanced.dat` files need a user-supplied `enhancement_file`.
+- **Stick-spectrum references must be declared**: `reference_sticks = ["raman"]`
+  for a line list (harmonic frequencies); curves are the default.
+- **`traincraft learning-curve` retrains once per fraction** — never launch it
+  casually; run it where `stage train` runs (a GPU allocation), with the `mace`
+  env.
 
 ## 📂 Outputs (under `runs/<run.name>/`)
 
@@ -143,7 +169,12 @@ Map the user's words to config keys (run `traincraft plugins` for the live list)
 - `model/<name>.model` (+ `manifest.json`, `valid.xyz` holdout) — a
   trained/fine-tuned MACE model.
 - `validation/quality_report.json` — parity metrics, threshold checks, and the
-  overall `passed` verdict for the validated model.
+  overall `passed` verdict for the validated model (plus `nve_*` and spectral
+  metrics when those probes are configured).
+- `validation/spectra/*.dat` + `spectra.json` — reconstructed spectra
+  (two-column, plottable as-is) and their peak tables.
+- `validation/learning_curve.json` — error vs training-set size from
+  `traincraft learning-curve`.
 
 ## 🖼 Visualising (headless-VM friendly)
 
@@ -169,6 +200,7 @@ traincraft validate <file>                  # validate + show resolved stages
 pixi run -e <env> traincraft run <file>     # run the pipeline
 pixi run -e <env> traincraft stage <name> <file>  # one stage standalone
                                             # (geometry|sample|select|label|dataset|train|validate)
+pixi run -e mace traincraft learning-curve <file> [--fractions 0.25,0.5,1.0]  # error vs data size
 traincraft runs [outdir] [--json]           # list all runs + status (default outdir: runs/)
 traincraft status <run-dir> [--json]        # per-stage status of one run (live label progress)
 ```

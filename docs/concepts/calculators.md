@@ -83,6 +83,14 @@ properties       = ["dipole", "polarizability"]   # beyond E/F/stress
 system's periodicity: `dfpt = dielectric` for periodic cells, `dfpt =
 polarizability` for molecules.
 
+!!! warning "The polarizability is requested but not read back yet"
+    The labeler adds the `DFPT` keyword, so FHI-aims computes the response,
+    but the tensor is not parsed from the output: frames are labeled without
+    a polarizability and the labeling log warns for each one. Until that is
+    wired, attach the tensors yourself — see
+    [Tutorial 13](../tutorials/13-dielectric-labels.md#getting-the-labels-into-traincraft),
+    which also has starting inputs for QE, CP2K and VASP.
+
 ### `qe` (Quantum ESPRESSO — open source)
 ```toml
 [labeling.calculator]
