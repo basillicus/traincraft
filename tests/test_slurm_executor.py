@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 from traincraft.config.models import (
     CrystalBuilder,
     DatasetConfig,
@@ -66,11 +69,12 @@ def test_sample_stage_uses_gpu_mlip_image(tmp_path):
     assert "--bind /scratch" in text and "--bind /work" in text
 
 
-def test_label_stage_injects_dft_command_and_core_image(tmp_path):
+def test_label_stage_runs_driver_on_host_and_injects_dft_command(tmp_path):
     submit_slurm(_hpc_cfg(tmp_path), "myconfig.toml", dry_run=True)
     text = (tmp_path / "hpc" / "slurm" / "label.sbatch").read_text()
-    # traincraft runs in core; FHI-aims runs in the dft image via the injected command
-    assert "traincraft-core.sif traincraft stage label" in text
+    # the driver runs on the host; FHI-aims runs in the dft image via the injected command
+    assert "traincraft-core.sif" not in text  # driver runs on the host
+    assert "\ntraincraft stage label " in text
     assert "export TRAINCRAFT_AIMS_COMMAND=" in text
     assert "traincraft-dft.sif aims.x" in text
     # the open-source QE engine is injected too, pointing at its own image
@@ -139,3 +143,24 @@ def test_native_label_uses_cray_mpi_and_bare_binary(tmp_path):
     assert 'export TRAINCRAFT_PW_COMMAND="srun --mpi=cray_shasta pw.x"' in text
     assert "apptainer exec" not in text
     assert "module load fhi-aims/240507" in text
+
+
+def test_host_traincraft_overrides_label_driver(tmp_path):
+    cfg = _hpc_cfg(tmp_path)
+    cfg.orchestration.slurm.host_traincraft = "/work/tc/.pixi/envs/default/bin/traincraft"
+    submit_slurm(cfg, "myconfig.toml", dry_run=True)
+    text = (tmp_path / "hpc" / "slurm" / "label.sbatch").read_text()
+    assert "\n/work/tc/.pixi/envs/default/bin/traincraft stage label " in text
+
+
+def test_local_runs_rendered_scripts_in_order(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(Path(cmd[1]).stem)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    jobs = submit_slurm(_hpc_cfg(tmp_path), "myconfig.toml", local=True)
+    assert calls == [j.stage for j in jobs]
+    assert all(j.job_id is None for j in jobs)

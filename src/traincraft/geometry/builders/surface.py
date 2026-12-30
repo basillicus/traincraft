@@ -56,7 +56,11 @@ def build_surface_adsorbate(cfg) -> Structure:
     ads = _resolve_adsorbate(cfg.molecule_name, cfg.smiles, cfg.file)
     n_ads = len(ads)
 
-    kwargs = {"height": cfg.height, "position": cfg.site}
+    # `height` is measured to the adsorbate's *lowest* atom (the one facing the
+    # surface). add_adsorbate defaults to atom 0, which for e.g. ASE's CO is the
+    # O on top — that would sink the C to well under a bond length off the metal.
+    lowest = int(np.argmin(ads.positions[:, 2]))
+    kwargs = {"height": cfg.height, "position": cfg.site, "mol_index": lowest}
     if cfg.offset is not None:
         kwargs["offset"] = cfg.offset
     add_adsorbate(slab, ads, **kwargs)

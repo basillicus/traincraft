@@ -1024,6 +1024,11 @@ class SlurmConfig(TCModel):
     # when unset the command is composed from runtime + mpi + the images above.
     aims_command: str | None = None
     pw_command: str | None = None
+    # How to call traincraft on the *host* for the label stage. With
+    # runtime="apptainer" the label driver cannot run inside an image: it shells
+    # out to `srun … apptainer exec <dft.sif> …`, and neither srun nor apptainer
+    # exists inside a container. E.g. "$WORK/traincraft/.pixi/envs/default/bin/traincraft".
+    host_traincraft: str = "traincraft"
     pre_commands: list[str] = Field(default_factory=list)  # shell lines before every exec
     env: dict[str, str] = Field(default_factory=dict)  # global exports
     stages: dict[str, SlurmStage] = Field(default_factory=dict)

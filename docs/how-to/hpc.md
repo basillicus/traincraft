@@ -33,11 +33,30 @@ Slurm job that `apptainer exec`s the right image and runs `traincraft stage <nam
 apptainer exec --nv --bind "$SCRATCH" traincraft-mlip.sif \
      traincraft stage sample config.toml
 
-# DFT label — traincraft runs in core; the engine binary runs in its DFT image
-#   under srun via the injected command (QE shown; FHI-aims is identical):
+# DFT label — the light label driver runs on the HOST; only the engine binary
+#   runs in its DFT image, under srun, via the injected command (QE shown;
+#   FHI-aims is identical):
 export TRAINCRAFT_PW_COMMAND="srun --mpi=pmix apptainer exec --bind $SCRATCH traincraft-qe.sif pw.x"
-apptainer exec --bind "$SCRATCH" traincraft-core.sif traincraft stage label config.toml
+traincraft stage label config.toml
 ```
+
+!!! note "Why the label driver runs on the host"
+    The label driver launches the DFT engine with `srun … apptainer exec …`, and
+    neither `srun` nor `apptainer` exists *inside* a container — so it cannot run
+    in `traincraft-core`. It only needs ASE, so a plain pixi env on the cluster is
+    enough: `git clone` the repo, `pixi install`, and point `host_traincraft` at
+    `<repo>/.pixi/envs/default/bin/traincraft`. Keeping the driver outside also
+    keeps multi-node DFT on the host's `srun`, which is what drives the
+    interconnect.
+
+    For FHI-aims the driver also writes `control.in`, so it needs the species
+    files on the host. Copy them out of your image once (they are licensed —
+    keep them private):
+
+    ```bash
+    apptainer exec traincraft-dft.sif cp -r /opt/aims/species_defaults/defaults_2020 ~/.traincraft/aims/
+    # then: TRAINCRAFT_AIMS_SPECIES_DIR=~/.traincraft/aims/defaults_2020 (profile [env])
+    ```
 
 `traincraft submit` generates and chains these for you (`--dependency=afterok`).
 The DFT command is **injected from the environment**, never hard-coded in a plugin
@@ -91,6 +110,37 @@ Submit:
 ```bash
 traincraft submit config.toml --dry-run   # render + inspect the sbatch scripts
 traincraft submit config.toml             # sbatch, dependency-chained
+```
+
+## Run the same scripts on a workstation (`--local`)
+
+`traincraft submit CONFIG --local` renders exactly the sbatch scripts above and
+runs them in order with `bash` — `#SBATCH` lines are comments to bash — stopping
+at the first failing stage (logs: `runs/<name>/slurm/<stage>.local.out`). It
+exercises the real image/command plumbing before you spend queue time. Without
+Slurm there is no `srun`, so point the DFT command at the image's own `mpirun`
+and drop `--nv` if the machine has no NVIDIA GPU:
+
+```toml
+# ~/.traincraft/clusters/workstation.toml
+runtime = "apptainer"
+mpi     = "none"
+sif_dir = "/path/to/traincraft/containers"
+host_traincraft = "/path/to/traincraft/.pixi/envs/default/bin/traincraft"
+aims_command = "apptainer exec {sif_dir}/traincraft-dft.sif mpirun -np 16 aims.x"
+
+[env]
+TRAINCRAFT_AIMS_SPECIES_DIR = "/home/alice/.traincraft/aims/defaults_2020"
+
+[stages.label]          # FHI-aims: pure MPI and a large stack
+pre_commands = ["ulimit -s unlimited", "export OMP_NUM_THREADS=1", "export OMP_STACKSIZE=64M"]
+
+[stages.sample]         # no NVIDIA GPU: MACE on CPU, no --nv
+gpus = 0
+[stages.train]
+gpus = 0
+[stages.validate]
+gpus = 0
 ```
 
 ## Cluster profiles — switch HPC by changing one line

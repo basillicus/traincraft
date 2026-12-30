@@ -33,6 +33,21 @@ def test_surface_adsorbate_cu_co():
     assert s.n_fragments == 1
 
 
+def test_surface_adsorbate_height_is_measured_to_lowest_atom():
+    # ASE's CO lists O first; the C (pointing down) must sit `height` above the
+    # top layer — not the O, which would leave C < 1 Å off the metal.
+    cfg = SurfaceAdsorbateBuilder(
+        element="Cu", facet="fcc111", size=(2, 2, 3), molecule_name="CO",
+        site="ontop", height=1.9,
+    )
+    a = build_surface_adsorbate(cfg).atoms
+    sym = np.array(a.get_chemical_symbols())
+    z_top = a.positions[sym == "Cu", 2].max()
+    z_c, z_o = a.positions[sym == "C", 2][0], a.positions[sym == "O", 2][0]
+    assert z_c == pytest.approx(z_top + 1.9)
+    assert z_o > z_c  # C binds the metal, O points away
+
+
 def test_surface_adsorbate_pbc():
     cfg = SurfaceAdsorbateBuilder(
         element="Cu", facet="fcc111", size=(2, 2, 3), molecule_name="CO"

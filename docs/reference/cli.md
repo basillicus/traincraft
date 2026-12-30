@@ -139,15 +139,17 @@ Render (and, unless `--dry-run`, submit) the workflow as dependency-chained
 Slurm jobs via Apptainer. Requires an `[orchestration.slurm]` section.
 
 ```bash
-traincraft submit CONFIG [--dry-run]
+traincraft submit CONFIG [--dry-run | --local]
 ```
 
 | Option | Description |
 |---|---|
 | `--dry-run` | Write the sbatch scripts but don't submit |
+| `--local` | Run the same scripts here with `bash`, in order (no Slurm); logs in `runs/<name>/slurm/<stage>.local.out` |
 
 The GPU stages (`sample`, `train`, `validate`) run in `traincraft-mlip.sif` with
-`--nv`; the DFT `label` stage injects the engine command. See
+`--nv`; the DFT `label` stage runs its driver on the host (`host_traincraft`)
+and injects the engine command. See
 [Run on HPC](../how-to/hpc.md).
 
 ---

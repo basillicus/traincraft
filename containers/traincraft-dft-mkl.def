@@ -1,5 +1,8 @@
 Bootstrap: docker
-From: intel/oneapi-hpckit:2025.2.0-0-devel-ubuntu22.04
+From: intel/oneapi-hpckit@sha256:de99b62764e0a674f083ddc6708c961ef37ec7a78d435b84c062999f65222251
+# ^ intel/oneapi-hpckit:2025.2.0-0-devel-ubuntu22.04
+# Base pinned by digest (supply chain): the tag is kept for readers; the digest
+# is what gets pulled. Bump both together, deliberately.
 
 # traincraft-dft-mkl — FHI-aims DFT image, MKL/oneAPI performance variant.
 #

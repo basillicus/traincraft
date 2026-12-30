@@ -205,6 +205,9 @@ def stage(
 def submit(
     config: Path = typer.Argument(..., exists=True, readable=True, help="the .toml to submit"),
     dry_run: bool = typer.Option(False, "--dry-run", help="write sbatch scripts but don't submit"),
+    local: bool = typer.Option(
+        False, "--local", help="run the rendered scripts here with bash, in order (no Slurm)"
+    ),
 ) -> None:
     """Render + submit CONFIG as dependency-chained Slurm jobs (Apptainer).
 
@@ -222,8 +225,8 @@ def submit(
     if cfg.orchestration is None or cfg.orchestration.slurm is None:
         typer.echo("CONFIG has no [orchestration.slurm] section")
         raise typer.Exit(code=1)
-    jobs = submit_slurm(cfg, str(config), dry_run=dry_run)
-    verb = "Rendered" if dry_run else "Submitted"
+    jobs = submit_slurm(cfg, str(config), dry_run=dry_run, local=local)
+    verb = "Rendered" if dry_run else ("Ran" if local else "Submitted")
     typer.echo(f"{verb} {len(jobs)} stage(s):")
     for job in jobs:
         dep = f" after {job.depends_on}" if job.depends_on else ""

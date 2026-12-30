@@ -1,5 +1,8 @@
 Bootstrap: docker
-From: ghcr.io/prefix-dev/pixi:latest
+From: ghcr.io/prefix-dev/pixi@sha256:e6cca082e52de275f4e6fb4e6648522f30e4ed334fed37378cde393e07405200
+# ^ pixi:latest as of pixi v0.82.1
+# Base pinned by digest (supply chain): the tag is kept for readers; the digest
+# is what gets pulled. Bump both together, deliberately.
 
 # traincraft-core — CPU orchestrator image.
 #
@@ -27,6 +30,10 @@ From: ghcr.io/prefix-dev/pixi:latest
     pixi run -e science python -c "import traincraft; print(traincraft.__name__)"
 
 %environment
+    # Activate the locked env so `apptainer exec <sif> traincraft ...` (what the
+    # Slurm executor renders) finds traincraft, packmol, etc. without `pixi run`.
+    export PATH="/opt/traincraft/.pixi/envs/science/bin:$PATH"
+    export CONDA_PREFIX=/opt/traincraft/.pixi/envs/science
     export PIXI_ENV=science
     export TRAINCRAFT_HOME=/opt/traincraft
 

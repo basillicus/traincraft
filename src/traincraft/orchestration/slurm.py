@@ -94,6 +94,10 @@ def _stage_exec(stage, image, runtime, gpus, slurm, config_path) -> str:
     inner = f"traincraft stage {stage} {config_path}"
     if runtime == "native":
         return inner
+    if stage == "label":
+        # The label driver launches the DFT engine (srun/apptainer), which only
+        # exist on the host — so it runs there, and only the engine is containerised.
+        return f"{slurm.host_traincraft} stage {stage} {config_path}"
     nv = " --nv" if gpus else ""
     return f"apptainer exec{nv}{_bind_flags(slurm.binds)} {slurm.sif_dir}/{image} {inner}"
 
@@ -184,16 +188,40 @@ def render(
     return jobs
 
 
+def run_local(jobs: list[StageJob]) -> None:
+    """Run the rendered scripts in order with ``bash`` — no scheduler.
+
+    The same scripts ``sbatch`` would get (``#SBATCH`` lines are comments to
+    bash), so a workstation exercises the exact container/command plumbing of
+    the cluster run. Stops at the first failing stage.
+    """
+    for job in jobs:
+        out = job.script.with_suffix(".local.out")
+        logger.info("running %s locally (log: %s)", job.stage, out)
+        with out.open("w") as fh:
+            proc = subprocess.run(["bash", str(job.script)], stdout=fh, stderr=subprocess.STDOUT)
+        if proc.returncode != 0:
+            raise RuntimeError(f"stage {job.stage!r} failed (exit {proc.returncode}); see {out}")
+
+
 def submit(
     config: TrainCraftConfig,
     config_path: str,
     ws: Workspace | None = None,
     *,
     dry_run: bool = False,
+    local: bool = False,
 ) -> list[StageJob]:
-    """Render scripts and (unless ``dry_run``) submit them with afterok chaining."""
+    """Render scripts and (unless ``dry_run``) submit them with afterok chaining.
+
+    ``local=True`` runs them sequentially with bash on this machine instead.
+    """
     ws = ws or workspace_for(config)
     jobs = render(config, config_path, ws)
+
+    if local and not dry_run:
+        run_local(jobs)
+        return jobs
 
     if dry_run or shutil.which("sbatch") is None:
         if not dry_run:

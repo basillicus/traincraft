@@ -16,9 +16,9 @@ seed   = 42
 
 [geometry.builder]
 type   = "nanotube"
-n      = 5
-m      = 0
-length = 1
+n      = 6
+m      = 6
+length = 4
 vacuum = 6.0
 
 [calculator]
